@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaPlay, FaPause, FaStop, FaForward, FaClock, FaMusic, FaRedo, FaUser, FaList, FaImage, FaVideo } from 'react-icons/fa';
+import { QRCodeSVG } from 'qrcode.react';
 
 const GameMode = () => {
     const { user, game } = useAuth();
@@ -76,6 +77,16 @@ const GameMode = () => {
 
     // Data States
     const [currentData, setCurrentData] = useState(null); // { challenge, victim, music }
+    const [activeChallenges, setActiveChallenges] = useState([]);
+    const [screenUrl, setScreenUrl] = useState('');
+    const [screenError, setScreenError] = useState('');
+    const [scores, setScores] = useState([]);
+    const [loserIds, setLoserIds] = useState([]);
+    const [roundId, setRoundId] = useState('');
+    const [resultSaved, setResultSaved] = useState(false);
+    const [resultError, setResultError] = useState('');
+    const [savingResult, setSavingResult] = useState(false);
+    const screenQueue = useRef(Promise.resolve());
     const [countdown, setCountdown] = useState(0);
     const [timerId, setTimerId] = useState(null);
     const [musicTimer, setMusicTimer] = useState(15);
@@ -101,6 +112,44 @@ const GameMode = () => {
     const [challengeTab, setChallengeTab] = useState('info'); // 'info' | 'media'
     const [numWinners, setNumWinners] = useState(game?.config?.defaultParticipants || 1); // Allow Admin to override participants count. Read from global config.
 
+    useEffect(() => {
+        if (!isFamilyAdmin) return;
+        const reveal = ['ANNOUNCING', 'READY_TO_PLAY', 'PLAYING_CHALLENGE', 'FINISHED'].includes(status);
+        const state = {
+            status, countdown, proposer: currentData?.victim?.username || '',
+            title: reveal ? currentData?.challenge?.title || '' : '',
+            text: reveal ? currentData?.challenge?.text || '' : '',
+            punishment: reveal ? currentData?.challenge?.punishment || '' : '',
+            activeChallenges, generatedNumbers: reveal ? generatedNumbers : [], scores
+        };
+        screenQueue.current = screenQueue.current.catch(() => {}).then(() => axios.put('/api/game/screen', state)).catch(() => {});
+    }, [status, countdown, currentData, activeChallenges, generatedNumbers, scores, isFamilyAdmin]);
+
+    const fetchResults = async () => {
+        try { const response = await axios.get('/api/game/results'); setScores(response.data.scores); }
+        catch { setResultError('No se pudo cargar el marcador.'); }
+    };
+
+    const saveResult = async () => {
+        if (savingResult) return;
+        setSavingResult(true);
+        try {
+            await axios.post('/api/game/results', { roundId, challengeId: currentData.challenge._id, loserIds });
+            setResultSaved(true);
+            setResultError('');
+            await fetchResults();
+        } catch (err) { setResultError(err.response?.data?.msg || 'No se pudo guardar el resultado.'); }
+        finally { setSavingResult(false); }
+    };
+
+    const createScreenLink = async () => {
+        try {
+            const response = await axios.post('/api/game/screen/link');
+            setScreenUrl(`${window.location.origin}/tv#${response.data.token}`);
+            setScreenError('');
+        } catch { setScreenError('No se pudo crear el enlace de TV.'); }
+    };
+
     const getYoutubeId = (url) => {
         if (!url) return null;
         const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
@@ -120,14 +169,16 @@ const GameMode = () => {
         };
         requestWakeLock();
 
-        fetchManualUsers();
+        if (isFamilyAdmin) fetchManualUsers();
         fetchUsedRandomNumbers();
+        fetchResults();
 
 
         return () => {
             if (wakeLockRef.current) wakeLockRef.current.release();
+            shouldPlayRef.current = false;
             stopAllAudio();
-            if (timerId) clearInterval(timerId);
+            if (timerRef.current) clearInterval(timerRef.current);
         };
     }, []);
 
@@ -341,6 +392,10 @@ const GameMode = () => {
     const startChallengeFlow = (data) => {
         stopAllAudio();
         setCurrentData(data);
+        setRoundId(`${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        setLoserIds([]);
+        setResultSaved(false);
+        setResultError('');
 
         // Play Music
         setStatus('VICTIM_MUSIC');
@@ -383,12 +438,13 @@ const GameMode = () => {
                 return prev - 1;
             });
         }, 1000);
+        timerRef.current = musId;
         setTimerId(musId);
     };
 
     // 3. Announce Challenge (TTS)
     const announceChallenge = (data) => {
-        if (timerId) clearInterval(timerId); // Stop the music timer if active
+        if (timerRef.current) clearInterval(timerRef.current);
         setStatus('ANNOUNCING');
 
         // Stop music properly
@@ -465,6 +521,7 @@ const GameMode = () => {
                 challenge.playerConfig.grouping !== 'individual' ? `Agrupación: ${challenge.playerConfig.grouping === 'pairs' ? 'Por parejas' : 'Por tríos'}.` : '',
                 `Duración: ${challenge.durationType === 'untilNext' ? "Hasta la siguiente prueba." :
                     challenge.durationType === 'multiChallenge' ? `Durante las próximas ${challenge.durationLimit || 1} pruebas.` :
+                    challenge.durationType === 'dinnerEnd' ? 'Hasta el final de la cena.' :
                         challenge.timeLimit === 0 ? "Indefinido." :
                             `${challenge.timeLimit} segundos.`
                 }`,
@@ -571,16 +628,30 @@ const GameMode = () => {
 
         const challenge = currentData.challenge;
 
+        setActiveChallenges(previous => {
+            const remaining = previous
+                .map(item => item.remaining === null ? item : { ...item, remaining: item.remaining - 1 })
+                .filter(item => item.remaining === null || item.remaining > 0);
+            if (challenge.durationType === 'untilNext' || challenge.durationType === 'multiChallenge' || challenge.durationType === 'dinnerEnd') {
+                remaining.push({
+                    id: `${challenge._id}-${Date.now()}`,
+                    title: challenge.title,
+                    remaining: challenge.durationType === 'dinnerEnd' ? null : challenge.durationType === 'untilNext' ? 1 : Math.max(1, Number(challenge.durationLimit) || 1)
+                });
+            }
+            return remaining;
+        });
+
         if (challenge.soundId && challenge.soundId.filename) {
             sfxRef.current = new Audio(`/uploads/${challenge.soundId.filename}`);
             sfxRef.current.play().catch(e => console.log(e));
         } else if (challenge.multimedia && challenge.multimedia.audio && challenge.multimedia.audio.filename) {
             // Auto-play attached audio if no specific SFX is set
-            sfxRef.current = new Audio(`/uploads/${challenge.multimedia.audio.filename}`);
+            sfxRef.current = new Audio(challenge.multimedia.audio.url);
             sfxRef.current.play().catch(e => console.log("Multimedia Audio Play Error", e));
         }
 
-        if (challenge.timeLimit > 0) {
+        if ((challenge.durationType === 'fixed' || !challenge.durationType) && challenge.timeLimit > 0) {
             setStatus('PLAYING_CHALLENGE');
             setCountdown(challenge.timeLimit);
             const id = setInterval(() => {
@@ -593,9 +664,10 @@ const GameMode = () => {
                     return prev - 1;
                 });
             }, 1000);
+            timerRef.current = id;
             setTimerId(id);
         } else {
-            startNextGameCycle();
+            setStatus('FINISHED');
         }
     };
 
@@ -607,6 +679,7 @@ const GameMode = () => {
 
     // 5. Finished
     const finishChallenge = () => {
+        if (timerRef.current) clearInterval(timerRef.current);
         if (sfxRef.current) sfxRef.current.pause();
         speak("¡Tiempo Terminado!", 'default');
         setStatus('FINISHED');
@@ -614,7 +687,7 @@ const GameMode = () => {
 
     const stopAndReset = () => {
         superStopAllAudio();
-        if (timerId) clearInterval(timerId);
+        if (timerRef.current) clearInterval(timerRef.current);
         setStatus('IDLE');
         setCurrentData(null);
     };
@@ -658,11 +731,25 @@ const GameMode = () => {
                                 <FaStop /> REINICIAR
                             </button>
                         )}
-                        <button className="btn-danger" onClick={() => { stopAndReset(); navigate('/dashboard'); }} style={{ fontSize: '0.9rem', background: 'rgba(220, 38, 38, 0.6)' }}>
+                        <button className="btn-danger" onClick={async () => {
+                            stopAndReset();
+                            if (isFamilyAdmin) {
+                                await screenQueue.current.catch(() => {});
+                                await axios.put('/api/game/screen', { status: 'IDLE', activeChallenges: [], generatedNumbers: [] }).catch(() => {});
+                            }
+                            navigate('/dashboard');
+                        }} style={{ fontSize: '0.9rem', background: 'rgba(220, 38, 38, 0.6)' }}>
                             SALIR
                         </button>
                     </div>
                 </div>
+
+                {activeChallenges.length > 0 && (
+                    <div style={{ padding: '12px', textAlign: 'left', background: 'rgba(236,72,153,0.12)' }}>
+                        <strong>Retos activos</strong>
+                        {activeChallenges.map(item => <div key={item.id}>{item.title} — {item.remaining === null ? 'hasta el final de la cena' : item.remaining === 1 ? 'hasta la próxima prueba' : `durante ${item.remaining} pruebas más`}</div>)}
+                    </div>
+                )}
 
                 <div style={{ flex: 1, padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
 
@@ -679,6 +766,17 @@ const GameMode = () => {
                             <hr />
                             <br />
                             <h1 style={{ marginBottom: '30px' }}>Vamos a Jugar</h1>
+
+                            {isFamilyAdmin && <div style={{ marginBottom: '20px' }}>
+                                <button className="btn-secondary" onClick={createScreenLink}>Conectar pantalla de TV</button>
+                                {screenError && <p>{screenError}</p>}
+                                {screenUrl && <div style={{ marginTop: '15px' }}>
+                                    <p>Abre este enlace en la TV. Caduca en 12 horas.</p>
+                                    <div style={{ background: 'white', display: 'inline-block', padding: '10px', margin: '10px' }}><QRCodeSVG value={screenUrl} size={160} /></div>
+                                    <p style={{ overflowWrap: 'anywhere', fontSize: '0.8rem' }}>{screenUrl}</p>
+                                    <button className="btn-secondary" onClick={() => navigator.clipboard?.writeText(screenUrl)}>Copiar enlace</button>
+                                </div>}
+                            </div>}
 
                             {isFamilyAdmin && (
                                 <div style={{ marginBottom: '20px', display: 'flex', justifyContent: 'center', gap: '10px' }}>
@@ -1013,7 +1111,20 @@ const GameMode = () => {
 
                     {status === 'FINISHED' && (
                         <div className="animate-fade-in">
-                            <h1 style={{ fontSize: '4rem', color: '#fbbf24', marginBottom: '30px' }}>¡PRUEBA FINALIZADA!</h1>
+                            <h1 style={{ fontSize: 'clamp(2rem, 6vw, 4rem)', color: '#fbbf24', marginBottom: '30px' }}>{currentData?.challenge?.durationType === 'fixed' && currentData?.challenge?.timeLimit > 0 ? '¡PRUEBA FINALIZADA!' : '¡PRUEBA EN MARCHA!'}</h1>
+                            {isFamilyAdmin && currentData?.challenge && <div style={{ marginBottom: '24px' }}>
+                                <h2>¿Quién ha perdido?</h2>
+                                <p>Puedes elegir a varias personas o a ninguna.</p>
+                                {currentData.challenge.punishment && <p>Prenda: {currentData.challenge.punishment}</p>}
+                                {!resultSaved && <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '8px', margin: '15px 0' }}>
+                                    {manualUsers.map(person => <label key={person._id} style={{ padding: '8px', background: 'rgba(255,255,255,0.08)', borderRadius: '8px' }}>
+                                        <input type="checkbox" checked={loserIds.includes(person._id)} onChange={event => setLoserIds(previous => event.target.checked ? [...previous, person._id] : previous.filter(id => id !== person._id))} /> {person.username}
+                                    </label>)}
+                                </div>}
+                                {resultSaved ? <p>Resultado guardado.</p> : <button className="btn-secondary" onClick={saveResult} disabled={!roundId || savingResult}>{savingResult ? 'Guardando...' : 'Guardar resultado'}</button>}
+                                {resultError && <p role="alert">{resultError}</p>}
+                            </div>}
+                            {scores.length > 0 && <div style={{ marginBottom: '20px' }}><h3>Marcador de prendas</h3>{scores.map(score => <p key={score.userId}>{score.username}: {score.losses}</p>)}</div>}
                             <div style={{ display: 'flex', gap: '20px', justifyContent: 'center' }}>
                                 <button className="btn-primary btn-xl" onClick={startNextGameCycle}>
                                     <FaForward /> SIGUIENTE RETO

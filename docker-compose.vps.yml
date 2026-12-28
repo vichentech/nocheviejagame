@@ -1,0 +1,48 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - nochevieja_mongo:/data/db
+    networks:
+      - nochevieja
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGO_URI: mongodb://mongo:27017/nochevieja
+    depends_on:
+      - mongo
+    volumes:
+      - nochevieja_uploads:/app/uploads
+    networks:
+      - nochevieja
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    networks:
+      - nochevieja
+
+  gateway:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${NOCHEVIEJA_PORT:-8086}:80"
+    volumes:
+      - ./nginx/vps.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - nochevieja
+
+volumes:
+  nochevieja_mongo:
+  nochevieja_uploads:
+
+networks:
+  nochevieja:
+    internal: true

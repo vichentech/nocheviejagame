@@ -14,7 +14,7 @@ export const AuthProvider = ({ children }) => {
     const fetchGameData = async () => {
         try {
             const res = await axios.get('/api/game/current');
-            setGame(res.data);
+            setGame({ ...res.data, id: res.data._id });
             sessionStorage.setItem('gameInfo', JSON.stringify({ id: res.data._id, name: res.data.name })); // Keep basic info in session defaults
         } catch (err) {
             console.error("Error fetching game data", err);
@@ -66,6 +66,7 @@ export const AuthProvider = ({ children }) => {
 
     const loginGame = async (name, password) => {
         const res = await axios.post('/api/auth/game/login', { name, password });
+        sessionStorage.setItem('gameAccess', res.data.gameAccess);
         // Game login only gives access to enter the game portal, doesn't give a USER token yet unless we treat 'game' as a user which we don't.
         // Wait, the requirement says "Una vez dentro del juego elegido... Pantalla de selección o creación de usuario".
         // So 'logging in to game' just stores the game ID locally to allow user-login calls.
@@ -90,7 +91,7 @@ export const AuthProvider = ({ children }) => {
 
     const loginUser = async (username, password) => {
         if (!game) throw new Error("No game selected");
-        const res = await axios.post('/api/auth/user/login', { username, password, gameId: game.id });
+        const res = await axios.post('/api/auth/user/login', { username, password, gameId: game.id, gameAccess: sessionStorage.getItem('gameAccess') });
         sessionStorage.setItem('token', res.data.token);
         setToken(res.data.token);
         setUser(res.data.user);
@@ -99,7 +100,7 @@ export const AuthProvider = ({ children }) => {
 
     const registerUser = async (username, password) => {
         if (!game) throw new Error("No game selected");
-        const res = await axios.post('/api/auth/user/register', { username, password, gameId: game.id });
+        const res = await axios.post('/api/auth/user/register', { username, password, gameId: game.id, gameAccess: sessionStorage.getItem('gameAccess') });
         sessionStorage.setItem('token', res.data.token);
         setToken(res.data.token);
         setUser(res.data.user);
@@ -107,6 +108,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     const logoutGame = () => {
+        sessionStorage.removeItem('gameAccess');
         sessionStorage.removeItem('token');
         setToken(null);
         setUser(null);

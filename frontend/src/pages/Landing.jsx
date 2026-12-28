@@ -12,6 +12,7 @@ const Landing = () => {
     const [showPassword, setShowPassword] = useState(false);
     const [rememberMe, setRememberMe] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
+    const [adminLogin, setAdminLogin] = useState(false);
     const { loginGame, registerGame, loginAdmin } = useAuth();
     const navigate = useNavigate();
     const [error, setError] = useState('');
@@ -35,7 +36,7 @@ const Landing = () => {
 
         try {
             if (isLogin) {
-                if (name === 'vichen' && password === 'vichen') {
+                if (adminLogin) {
                     await loginAdmin(name, password);
                     navigate('/admin');
                     return;
@@ -146,6 +147,10 @@ const Landing = () => {
                         Crear Juego
                     </button>
                 </div>
+
+                {isLogin && <label style={{ display: 'block', marginBottom: '1rem' }}>
+                    <input type="checkbox" checked={adminLogin} onChange={e => setAdminLogin(e.target.checked)} /> Acceso de administrador general
+                </label>}
 
                 <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                     <input

@@ -3,8 +3,8 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import Landing from './pages/Landing';
 import Dashboard from './pages/Dashboard';
 import GameMode from './pages/GameMode';
-import ManualMode from './pages/ManualMode';
 import UserLogin from './pages/UserLogin';
+import TvScreen from './pages/TvScreen';
 
 const ProtectedRoute = ({ children }) => {
   const { user, game, loading } = useAuth();
@@ -24,6 +24,14 @@ const GameRoute = ({ children }) => {
   return children;
 };
 
+const PlayRoute = ({ children }) => {
+  const { user, loading } = useAuth();
+  if (loading) return <div>Loading...</div>;
+  if (!user) return <Navigate to="/" />;
+  if (user.role !== 'family_admin' && !user.canPlay) return <Navigate to="/dashboard" />;
+  return children;
+};
+
 import AdminDashboard from './pages/AdminDashboard';
 
 const AdminRoute = ({ children }) => {
@@ -37,10 +45,11 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
+      <Route path="/tv" element={<TvScreen />} />
       <Route path="/login-user" element={<GameRoute><UserLogin /></GameRoute>} />
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-      <Route path="/game" element={<ProtectedRoute><GameMode /></ProtectedRoute>} />
-      <Route path="/manual" element={<ProtectedRoute><ManualMode /></ProtectedRoute>} />
+      <Route path="/game" element={<PlayRoute><GameMode /></PlayRoute>} />
+      <Route path="/manual" element={<Navigate to="/game" replace />} />
       <Route path="/admin" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

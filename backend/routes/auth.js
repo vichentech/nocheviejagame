@@ -39,7 +39,8 @@ router.post('/game/login', async (req, res) => {
         const isMatch = await bcrypt.compare(password, game.passwordHash);
         if (!isMatch) return res.status(400).json({ msg: 'Invalid Credentials' });
 
-        res.json({ msg: 'Game access granted', gameId: game._id });
+        const gameAccess = jwt.sign({ gameAccess: String(game._id) }, process.env.JWT_SECRET, { expiresIn: '12h' });
+        res.json({ msg: 'Game access granted', gameId: game._id, gameAccess });
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server error');
@@ -50,8 +51,11 @@ router.post('/game/login', async (req, res) => {
 // @desc    Register a user for a game
 // @access  Public (Requires Game Access technically, but simplified)
 router.post('/user/register', async (req, res) => {
-    const { username, password, gameId } = req.body;
+    const { username, password, gameId, gameAccess } = req.body;
     try {
+        let access;
+        try { access = jwt.verify(gameAccess, process.env.JWT_SECRET); } catch { return res.status(403).json({ msg: 'Accede primero con la contraseña de la familia.' }); }
+        if (access.gameAccess !== gameId || !(await Game.exists({ _id: gameId }))) return res.status(403).json({ msg: 'Acceso a la familia no válido.' });
         // Check if user exists in this game
         let user = await User.findOne({ username, gameId });
         if (user) return res.status(400).json({ msg: 'User already exists in this game' });
@@ -86,8 +90,11 @@ router.post('/user/register', async (req, res) => {
 // @desc    Login user
 // @access  Public
 router.post('/user/login', async (req, res) => {
-    const { username, password, gameId } = req.body;
+    const { username, password, gameId, gameAccess } = req.body;
     try {
+        let access;
+        try { access = jwt.verify(gameAccess, process.env.JWT_SECRET); } catch { return res.status(403).json({ msg: 'Accede primero con la contraseña de la familia.' }); }
+        if (access.gameAccess !== gameId) return res.status(403).json({ msg: 'Acceso a la familia no válido.' });
         const user = await User.findOne({ username, gameId });
         if (!user) return res.status(400).json({ msg: 'Invalid Credentials' });
 
@@ -132,6 +139,24 @@ router.get('/me', require('../middleware/auth'), async (req, res) => {
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server error');
+    }
+});
+
+router.put('/password', require('../middleware/auth'), async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body;
+        if (typeof newPassword !== 'string' || newPassword.length < 6) {
+            return res.status(400).json({ msg: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+        }
+        const user = await User.findById(req.user.id);
+        if (!user || typeof currentPassword !== 'string' || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+            return res.status(400).json({ msg: 'Contraseña actual incorrecta.' });
+        }
+        user.passwordHash = await bcrypt.hash(newPassword, 10);
+        await user.save();
+        res.json({ msg: 'Contraseña actualizada.' });
+    } catch (err) {
+        res.status(500).json({ msg: 'No se pudo cambiar la contraseña.' });
     }
 });
 

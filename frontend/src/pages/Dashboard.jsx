@@ -429,10 +429,13 @@ const Dashboard = () => {
                     setMsg('Las contraseñas no coinciden');
                     return;
                 }
-                // Placeholder - We didn't implement self-password change backend yet properly for user, 
-                // but requirements focused on Family Admin managing Game. 
-                setMsg('Solicitud enviada (Simulación)');
-                setTimeout(() => setModal({ ...modal, isOpen: false }), 1500);
+                try {
+                    await axios.put('/api/auth/password', { currentPassword: localPassData.current, newPassword: localPassData.newPass });
+                    setMsg('Contraseña actualizada');
+                    setTimeout(() => setModal(prev => ({ ...prev, isOpen: false })), 1500);
+                } catch (err) {
+                    setMsg(err.response?.data?.msg || 'No se pudo cambiar la contraseña');
+                }
             };
 
             return (

@@ -6,6 +6,76 @@ const User = require('../models/User');
 const Audio = require('../models/Audio');
 const Game = require('../models/Game');
 const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
+
+const playAuth = async (req, res, next) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user || String(user.gameId) !== String(req.user.gameId) ||
+            (user.role !== 'family_admin' && !user.canPlay)) {
+            return res.status(403).json({ msg: 'El administrador debe habilitar el juego.' });
+        }
+        req.player = user;
+        next();
+    } catch (err) {
+        res.status(401).json({ msg: 'Sesión no válida' });
+    }
+};
+const manualAuth = (req, res, next) => req.player.role === 'family_admin'
+    ? next() : res.status(403).json({ msg: 'Solo el administrador puede elegir pruebas.' });
+
+router.post('/screen/link', [auth, playAuth, manualAuth], (req, res) => {
+    res.json({ token: jwt.sign({ screenGameId: String(req.user.gameId) }, process.env.JWT_SECRET, { expiresIn: '12h' }) });
+});
+
+router.get('/screen', async (req, res) => {
+    try {
+        const payload = jwt.verify(req.header('x-screen-token'), process.env.JWT_SECRET);
+        if (!payload.screenGameId) return res.sendStatus(403);
+        const game = await Game.findById(payload.screenGameId).select('name screenState');
+        if (!game) return res.sendStatus(404);
+        res.set('Cache-Control', 'no-store').json({ name: game.name, state: game.screenState });
+    } catch { res.status(401).json({ msg: 'El enlace de TV ha caducado.' }); }
+});
+
+router.put('/screen', [auth, playAuth, manualAuth], async (req, res) => {
+    try {
+        const { status, countdown, proposer, title, text, punishment, activeChallenges, generatedNumbers, scores } = req.body;
+        const state = { status, countdown, proposer, title, text, punishment, activeChallenges, generatedNumbers, scores, updatedAt: new Date() };
+        await Game.findByIdAndUpdate(req.user.gameId, { screenState: state });
+        res.sendStatus(204);
+    } catch { res.status(500).json({ msg: 'No se pudo actualizar la pantalla.' }); }
+});
+
+router.get('/results', [auth, playAuth], async (req, res) => {
+    try {
+        const game = await Game.findById(req.user.gameId).select('results');
+        if (!game) return res.sendStatus(404);
+        const scores = {};
+        for (const result of game.results || []) {
+            for (const loser of result.losers) {
+                const id = String(loser.userId);
+                if (!scores[id]) scores[id] = { userId: id, username: loser.username, losses: 0 };
+                scores[id].losses++;
+            }
+        }
+        res.json({ results: game.results || [], scores: Object.values(scores).sort((a, b) => b.losses - a.losses) });
+    } catch { res.status(500).json({ msg: 'No se pudo cargar el marcador.' }); }
+});
+
+router.post('/results', [auth, playAuth, manualAuth], async (req, res) => {
+    try {
+        const { roundId, challengeId, loserIds } = req.body;
+        if (typeof roundId !== 'string' || !roundId || roundId.length > 100 || !Array.isArray(loserIds) || loserIds.length > 100 || new Set(loserIds).size !== loserIds.length) return res.status(400).json({ msg: 'Resultado no válido.' });
+        const challenge = await Challenge.findOne({ _id: challengeId, gameId: req.user.gameId });
+        const users = await User.find({ _id: { $in: loserIds }, gameId: req.user.gameId }).select('username');
+        if (!challenge || users.length !== loserIds.length) return res.status(400).json({ msg: 'Reto o participantes no válidos.' });
+        const result = { roundId, challengeTitle: challenge.title, punishment: challenge.punishment || '', losers: users.map(user => ({ userId: user._id, username: user.username })) };
+        const game = await Game.findOneAndUpdate({ _id: req.user.gameId, 'results.roundId': { $ne: roundId } }, { $push: { results: result } });
+        if (!game) return res.status(409).json({ msg: 'Este resultado ya está registrado.' });
+        res.status(201).json({ msg: 'Resultado guardado.' });
+    } catch { res.status(500).json({ msg: 'No se pudo guardar el resultado.' }); }
+});
 
 // @route   GET api/game/current
 // @desc    Get current game details (including config)
@@ -24,7 +94,7 @@ router.get('/current', auth, async (req, res) => {
 // @route   GET api/game/users
 // @desc    Get all users in the game with their challenge count
 // @access  Private
-router.get('/users', auth, async (req, res) => {
+router.get('/users', [auth, playAuth], async (req, res) => {
     try {
         const users = await User.find({ gameId: req.user.gameId }).select('username _id');
         res.json(users);
@@ -37,7 +107,7 @@ router.get('/users', auth, async (req, res) => {
 // @route   GET api/game/user-challenges/:userId
 // @desc    Get all challenges for a specific user
 // @access  Private
-router.get('/user-challenges/:userId', auth, async (req, res) => {
+router.get('/user-challenges/:userId', [auth, playAuth, manualAuth], async (req, res) => {
     try {
         const challenges = await Challenge.find({
             uploaderId: req.params.userId,
@@ -53,9 +123,9 @@ router.get('/user-challenges/:userId', auth, async (req, res) => {
 // @route   GET api/game/data/:challengeId
 // @desc    Get full game data (victim + music + challenge) by challenge ID
 // @access  Private
-router.get('/data/:challengeId', auth, async (req, res) => {
+router.get('/data/:challengeId', [auth, playAuth, manualAuth], async (req, res) => {
     try {
-        const challenge = await Challenge.findById(req.params.challengeId).populate('soundId');
+        const challenge = await Challenge.findOne({ _id: req.params.challengeId, gameId: req.user.gameId }).populate('soundId');
         if (!challenge) return res.status(404).json({ msg: 'Challenge not found' });
 
         const user = await User.findById(challenge.uploaderId);
@@ -84,7 +154,7 @@ router.get('/data/:challengeId', auth, async (req, res) => {
 // @route   GET api/game/random
 // @desc    Get a random challenge + random victim user + user's music with HISTORY logic
 // @access  Private
-router.get('/random', auth, async (req, res) => {
+router.get('/random', [auth, playAuth], async (req, res) => {
     let retries = 3;
     while (retries > 0) {
         try {
@@ -100,7 +170,8 @@ router.get('/random', auth, async (req, res) => {
             if (!game.playedChallenges) game.playedChallenges = [];
 
             // 1. Get all users in the game
-            const users = await User.find({ gameId: gameId });
+            const authors = await Challenge.distinct('uploaderId', { gameId });
+            const users = await User.find({ gameId: gameId, _id: { $in: authors } });
             if (users.length === 0) return res.status(400).json({ msg: 'No users found in this game' });
 
             // Helper for string comparison (safe map with null checks)
@@ -195,7 +266,7 @@ router.get('/random', auth, async (req, res) => {
             }
 
             console.error("Error in game/random:", err);
-            return res.status(500).json({ msg: 'Server error', error: err.message, stack: err.stack });
+            return res.status(500).json({ msg: 'Error al obtener la prueba' });
         }
     }
 });
@@ -203,7 +274,7 @@ router.get('/random', auth, async (req, res) => {
 // @route   GET api/game/used-random-numbers
 // @desc    Get used random numbers
 // @access  Private
-router.get('/used-random-numbers', auth, async (req, res) => {
+router.get('/used-random-numbers', [auth, playAuth], async (req, res) => {
     try {
         const game = await Game.findById(req.user.gameId);
         res.json({ usedRandomNumbers: game.usedRandomNumbers || [] });
@@ -216,7 +287,7 @@ router.get('/used-random-numbers', auth, async (req, res) => {
 // @route   POST api/game/record-random-numbers
 // @desc    Record generated random numbers as used
 // @access  Private
-router.post('/record-random-numbers', auth, async (req, res) => {
+router.post('/record-random-numbers', [auth, playAuth], async (req, res) => {
     try {
         const { numbers, resetRangeMax } = req.body;
         const game = await Game.findById(req.user.gameId);

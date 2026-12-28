@@ -47,7 +47,9 @@ router.put('/:id', auth, async (req, res) => {
             return res.status(401).json({ msg: 'Not authorized' });
         }
 
-        challenge = await Challenge.findByIdAndUpdate(req.params.id, { $set: req.body }, { new: true });
+        const allowed = ['title', 'text', 'voiceConfig', 'participants', 'timeLimit', 'durationLimit', 'durationType', 'objects', 'description', 'soundId', 'rules', 'notes', 'punishment', 'playerConfig', 'multimedia'];
+        const updates = Object.fromEntries(allowed.filter(key => req.body[key] !== undefined).map(key => [key, req.body[key]]));
+        challenge = await Challenge.findByIdAndUpdate(req.params.id, { $set: updates }, { new: true, runValidators: true });
         res.json(challenge);
     } catch (err) {
         console.error(err.message);

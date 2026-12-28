@@ -7,6 +7,14 @@ const gameSchema = new mongoose.Schema({
     playedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     playedChallenges: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Challenge' }],
     usedRandomNumbers: [{ type: Number }], // Field to track used random numbers
+    screenState: { type: mongoose.Schema.Types.Mixed, default: null },
+    results: [{
+        roundId: String,
+        challengeTitle: String,
+        punishment: String,
+        losers: [{ userId: mongoose.Schema.Types.ObjectId, username: String }],
+        createdAt: { type: Date, default: Date.now }
+    }],
     adminUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, // The Family Admin
     config: {
         minTime: { type: Number, default: 60 },

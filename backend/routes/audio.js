@@ -72,6 +72,10 @@ router.put('/:id', auth, async (req, res) => {
 
         if (!audio) return res.status(404).json({ msg: 'Audio not found' });
 
+        if (req.user.role !== 'admin' && String(audio.gameId) !== String(req.user.gameId)) {
+            return res.status(403).json({ msg: 'Not authorized for this game' });
+        }
+
         // Check ownership/permissions
         if (audio.uploaderId.toString() !== req.user.id && req.user.role !== 'admin' && req.user.role !== 'family_admin') {
             return res.status(401).json({ msg: 'Not authorized' });

@@ -29,7 +29,7 @@ const challengeSchema = new mongoose.Schema({
     multimedia: {
         image: { url: String, filename: String },
         audio: { url: String, filename: String },
-        video: { url: String, filename: String },
+        video: { url: String, filename: String, isYoutube: Boolean },
         document: { url: String, filename: String }
     },
     uploaderId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },

@@ -69,7 +69,7 @@ router.put('/users/:id/permissions', [auth, familyAdminAuth], async (req, res) =
         userToUpdate.canPlay = canPlay;
         await userToUpdate.save();
 
-        res.json(userToUpdate);
+        res.json({ id: userToUpdate.id, canPlay: userToUpdate.canPlay });
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server error');
@@ -97,7 +97,7 @@ router.put('/game', [auth, familyAdminAuth], async (req, res) => {
         if (defaultParticipants !== undefined) game.config.defaultParticipants = parseInt(defaultParticipants);
 
         await game.save();
-        res.json({ msg: 'Game updated successfully', game });
+        res.json({ msg: 'Game updated successfully' });
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server error');
