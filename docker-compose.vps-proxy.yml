@@ -1,0 +1,11 @@
+# Sólo en la VPS: une el gateway a la red del SCADA para que su nginx le reenvíe nocheviejagame.vichentech.es.
+services:
+  gateway:
+    networks:
+      scada:
+        aliases: [nochevieja-gateway]
+
+networks:
+  scada:
+    external: true
+    name: infra_default
