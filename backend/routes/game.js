@@ -131,11 +131,13 @@ router.get('/data/:challengeId', [auth, playAuth, manualAuth], async (req, res) 
         const user = await User.findById(challenge.uploaderId);
 
         // Find music
-        const userAudios = await Audio.find({ uploaderId: user._id });
+        const game = await Game.findById(req.user.gameId).populate('defaultAudioId');
+        const userAudios = await Audio.find({ uploaderId: user._id, purpose: { $ne: 'family_default' }, _id: { $ne: game?.defaultAudioId || null } });
         let userMusic = null;
         if (userAudios.length > 0) {
             userMusic = userAudios[Math.floor(Math.random() * userAudios.length)];
         }
+        if (!userMusic) userMusic = game?.defaultAudioId || null;
 
         res.json({
             challenge: challenge,
@@ -201,11 +203,12 @@ router.get('/random', [auth, playAuth], async (req, res) => {
             const randomUser = availableUsers[Math.floor(Math.random() * availableUsers.length)];
 
             // 5. Find if this user has uploaded any audio (Music)
-            const userAudios = await Audio.find({ uploaderId: randomUser._id });
+            const userAudios = await Audio.find({ uploaderId: randomUser._id, purpose: { $ne: 'family_default' }, _id: { $ne: game.defaultAudioId || null } });
             let userMusic = null;
             if (userAudios.length > 0) {
                 userMusic = userAudios[Math.floor(Math.random() * userAudios.length)];
             }
+            if (!userMusic && game.defaultAudioId) userMusic = await Audio.findById(game.defaultAudioId);
 
             // 6. Find challenges for this user.
             let allUserChallenges = await Challenge.find({ uploaderId: randomUser._id, gameId: gameId }).populate('soundId');

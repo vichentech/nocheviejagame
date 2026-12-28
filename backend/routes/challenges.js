@@ -3,11 +3,18 @@ const router = express.Router();
 const auth = require('../middleware/auth');
 const Challenge = require('../models/Challenge');
 
+const validExplanation = challenge => {
+    const explanation = challenge.explanation;
+    if (!explanation || !explanation.type || explanation.type === 'text') return typeof challenge.text === 'string' && challenge.text.trim().length > 0;
+    return ['audio', 'video'].includes(explanation.type) && typeof explanation.url === 'string' && /^\/uploads\/[a-zA-Z0-9._-]+$/.test(explanation.url);
+};
+
 // @route   POST api/challenges
 // @desc    Create a new challenge
 // @access  Private
 router.post('/', auth, async (req, res) => {
     try {
+        if (!validExplanation(req.body)) return res.status(400).json({ msg: 'Indica una descripción o una grabación válida.' });
         const newChallenge = new Challenge({
             ...req.body,
             uploaderId: req.user.id,
@@ -47,7 +54,11 @@ router.put('/:id', auth, async (req, res) => {
             return res.status(401).json({ msg: 'Not authorized' });
         }
 
-        const allowed = ['title', 'text', 'voiceConfig', 'participants', 'timeLimit', 'durationLimit', 'durationType', 'objects', 'description', 'soundId', 'rules', 'notes', 'punishment', 'playerConfig', 'multimedia'];
+        if (!validExplanation({ text: req.body.text ?? challenge.text, explanation: req.body.explanation ?? challenge.explanation })) {
+            return res.status(400).json({ msg: 'Indica una descripción o una grabación válida.' });
+        }
+
+        const allowed = ['title', 'text', 'explanation', 'voiceConfig', 'participants', 'timeLimit', 'durationLimit', 'durationType', 'objects', 'description', 'soundId', 'rules', 'notes', 'punishment', 'playerConfig', 'multimedia'];
         const updates = Object.fromEntries(allowed.filter(key => req.body[key] !== undefined).map(key => [key, req.body[key]]));
         challenge = await Challenge.findByIdAndUpdate(req.params.id, { $set: updates }, { new: true, runValidators: true });
         res.json(challenge);

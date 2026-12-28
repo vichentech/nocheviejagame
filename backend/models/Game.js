@@ -7,6 +7,7 @@ const gameSchema = new mongoose.Schema({
     playedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     playedChallenges: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Challenge' }],
     usedRandomNumbers: [{ type: Number }], // Field to track used random numbers
+    defaultAudioId: { type: mongoose.Schema.Types.ObjectId, ref: 'Audio', default: null },
     screenState: { type: mongoose.Schema.Types.Mixed, default: null },
     results: [{
         roundId: String,

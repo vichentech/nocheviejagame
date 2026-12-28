@@ -118,7 +118,7 @@ const GameMode = () => {
         const state = {
             status, countdown, proposer: currentData?.victim?.username || '',
             title: reveal ? currentData?.challenge?.title || '' : '',
-            text: reveal ? currentData?.challenge?.text || '' : '',
+            text: reveal && (!currentData?.challenge?.explanation?.type || currentData.challenge.explanation.type === 'text') ? currentData?.challenge?.text || '' : '',
             punishment: reveal ? currentData?.challenge?.punishment || '' : '',
             activeChallenges, generatedNumbers: reveal ? generatedNumbers : [], scores
         };
@@ -492,6 +492,12 @@ const GameMode = () => {
                 randomNumbersText = `Los números seleccionados son: ${picked.join(', ')}. Repito: ${picked.join(', ')}.`;
             }
             // ------------------------------------
+
+            if (challenge.explanation?.type !== 'text' && challenge.explanation?.url) {
+                setIsPlayingAudio(false);
+                setStatus('READY_TO_PLAY');
+                return;
+            }
 
             // Generate detailed description of player config
             let playerConfigDesc = '';
@@ -971,7 +977,9 @@ const GameMode = () => {
                                 {(!((currentData?.challenge?.multimedia?.image || currentData?.challenge?.multimedia?.video || currentData?.challenge?.multimedia?.document)) || challengeTab === 'info') && (
                                     <div className="animate-fade-in" style={{ padding: '0 5px' }}>
                                         <h1 style={{ marginBottom: '10px', fontSize: 'clamp(1.5rem, 5vw, 2.5rem)', textAlign: 'center', color: '#fbbf24', wordWrap: 'break-word' }}>{currentData?.challenge?.title}</h1>
-                                        <p style={{ fontSize: 'clamp(1rem, 3vw, 1.4rem)', marginBottom: '20px', lineHeight: '1.5', whiteSpace: 'pre-wrap', textAlign: 'left', wordWrap: 'break-word' }}>{currentData?.challenge?.text}</p>
+                                        {(!currentData?.challenge?.explanation?.type || currentData.challenge.explanation.type === 'text') && <p style={{ fontSize: 'clamp(1rem, 3vw, 1.4rem)', marginBottom: '20px', lineHeight: '1.5', whiteSpace: 'pre-wrap', textAlign: 'left', wordWrap: 'break-word' }}>{currentData?.challenge?.text}</p>}
+                                        {currentData?.challenge?.explanation?.type === 'audio' && currentData.challenge.explanation.url && <audio key={currentData.challenge.explanation.url} controls autoPlay src={currentData.challenge.explanation.url} style={{ width: '100%' }} />}
+                                        {currentData?.challenge?.explanation?.type === 'video' && currentData.challenge.explanation.url && <video key={currentData.challenge.explanation.url} controls autoPlay playsInline src={currentData.challenge.explanation.url} style={{ width: '100%', maxHeight: '55vh' }} />}
 
                                         {/* Audio Player (Always Visible) */}
                                         {currentData?.challenge?.multimedia?.audio && (

@@ -59,6 +59,10 @@ const UserLogin = () => {
                 <h2 style={{ marginBottom: '0.5rem', fontSize: '1.5rem' }}>Familia {game?.name}</h2>
                 <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem', fontSize: '0.9rem' }}>Identifícate para participar</p>
 
+                {game?.firstUser && <p role="status" style={{ marginBottom: '1.5rem', padding: '12px', borderRadius: '8px', background: 'rgba(236, 72, 153, 0.15)', color: 'var(--text-main)', fontSize: '0.9rem' }}>
+                    Esta familia todavía no tiene jugadores. La primera persona que se registre será la administradora de la familia. Pulsa «Soy Nuevo» para crear tu usuario.
+                </p>}
+
                 <div style={{ marginBottom: '2rem', display: 'flex', gap: '10px' }}>
                     <button
                         className={`btn-secondary ${isLogin ? 'active' : ''}`}

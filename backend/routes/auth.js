@@ -40,7 +40,8 @@ router.post('/game/login', async (req, res) => {
         if (!isMatch) return res.status(400).json({ msg: 'Invalid Credentials' });
 
         const gameAccess = jwt.sign({ gameAccess: String(game._id) }, process.env.JWT_SECRET, { expiresIn: '12h' });
-        res.json({ msg: 'Game access granted', gameId: game._id, gameAccess });
+        const firstUser = !(await User.exists({ gameId: game._id }));
+        res.json({ msg: 'Game access granted', gameId: game._id, gameAccess, firstUser });
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server error');
@@ -116,7 +117,7 @@ router.post('/user/login', async (req, res) => {
 // @desc    Superadmin login
 router.post('/admin/login', async (req, res) => {
     const { username, password } = req.body;
-    if (username === process.env.ADMIN_USER && password === process.env.ADMIN_PASS) {
+    if (process.env.ADMIN_USER && process.env.ADMIN_PASS && typeof username === 'string' && typeof password === 'string' && username === process.env.ADMIN_USER && password === process.env.ADMIN_PASS) {
         const payload = { user: { id: 'admin', role: 'admin' } };
         jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '1h' }, (err, token) => {
             if (err) throw err;

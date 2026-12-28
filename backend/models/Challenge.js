@@ -2,7 +2,12 @@ const mongoose = require('mongoose');
 
 const challengeSchema = new mongoose.Schema({
     title: { type: String, required: true },
-    text: { type: String, required: true },
+    text: { type: String, default: '' },
+    explanation: {
+        type: { type: String, enum: ['text', 'audio', 'video'], default: 'text' },
+        url: { type: String, default: '' },
+        filename: { type: String, default: '' }
+    },
     voiceConfig: {
         name: { type: String, default: 'default' },
         rate: { type: Number, default: 1.0 },

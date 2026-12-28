@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaPlay, FaPause, FaStop, FaPlus, FaSignOutAlt, FaCrown, FaUser, FaSave, FaTrash, FaEdit, FaKey, FaCog, FaUsers, FaImage, FaVideo, FaFileAlt, FaMusic, FaYoutube, FaCheck, FaTimes, FaLock, FaGamepad, FaHammer, FaBullhorn, FaGavel, FaList } from 'react-icons/fa';
 import Modal from '../components/Modal';
+import ExplanationRecorder from '../components/ExplanationRecorder';
 
 const Dashboard = () => {
     const { user, game, logoutUser, logoutGame, fetchGameData } = useAuth();
@@ -28,6 +29,7 @@ const Dashboard = () => {
     // Form States
     const [newChallenge, setNewChallenge] = useState({
         title: '', text: '', timeLimit: 60,
+        explanation: { type: 'text', url: '', filename: '' },
         durationLimit: 1, durationType: 'fixed', // 'fixed', 'untilNext', 'multiChallenge'
         participants: 1, objects: '', description: '', rules: '', notes: '',
         voiceConfig: { name: 'default', rate: 1.0, pitch: 1.0 },
@@ -40,12 +42,15 @@ const Dashboard = () => {
     const [editingId, setEditingId] = useState(null);
     const [audioFile, setAudioFile] = useState(null);
     const [audioDuration, setAudioDuration] = useState(30);
+    const [defaultAudio, setDefaultAudio] = useState(null);
+    const [defaultAudioFile, setDefaultAudioFile] = useState(null);
     const [voices, setVoices] = useState([]);
     const synthRef = useRef(window.speechSynthesis);
 
     useEffect(() => {
         fetchChallenges();
         fetchAudios();
+        axios.get('/api/audio/default').then(res => setDefaultAudio(res.data)).catch(console.error);
         const loadVoices = () => {
             const vs = synthRef.current.getVoices();
             setVoices(vs);
@@ -129,6 +134,14 @@ const Dashboard = () => {
 
     const handleCreateOrUpdateChallenge = async (e) => {
         e.preventDefault();
+        if ((!newChallenge.explanation?.type || newChallenge.explanation.type === 'text') && !newChallenge.text.trim()) {
+            showModal('Atención', 'Escribe la descripción de la prueba.');
+            return;
+        }
+        if (newChallenge.explanation?.type !== 'text' && !newChallenge.explanation?.url) {
+            showModal('Atención', 'Graba o sube una explicación antes de guardar.');
+            return;
+        }
         try {
             const challengeToSave = { ...newChallenge };
 
@@ -142,11 +155,11 @@ const Dashboard = () => {
             if (editingId) {
                 await axios.put(`/api/challenges/${editingId}`, challengeToSave);
                 const hasAudio = audios.some(a => a.uploaderId === user.id);
-                showModal('Éxito', hasAudio ? 'Prueba actualizada correctamente' : 'Prueba actualizada. ⚠ ¡RECUERDA SUBIR TU AUDIO IDENTIFICATIVO!');
+                showModal('Éxito', hasAudio ? 'Prueba actualizada correctamente' : `Prueba actualizada. ${defaultAudio ? 'Se usará la melodía familiar si no subes un himno.' : 'El administrador aún debe configurar la melodía familiar.'}`);
             } else {
                 await axios.post('/api/challenges', challengeToSave);
                 const hasAudio = audios.some(a => a.uploaderId === user.id);
-                showModal('Éxito', hasAudio ? 'Prueba creada correctamente' : 'Prueba creada. ⚠ ¡RECUERDA SUBIR TU AUDIO IDENTIFICATIVO OBLIGATORIO!');
+                showModal('Éxito', hasAudio ? 'Prueba creada correctamente' : `Prueba creada. ${defaultAudio ? 'Se usará la melodía familiar si no subes un himno.' : 'El administrador aún debe configurar la melodía familiar.'}`);
             }
 
             resetForm();
@@ -160,6 +173,7 @@ const Dashboard = () => {
     const resetForm = () => {
         setNewChallenge(prev => ({
             title: '', text: '', timeLimit: 60,
+            explanation: { type: 'text', url: '', filename: '' },
             durationLimit: 1, durationType: 'fixed',
             participants: 1, objects: '', description: '', rules: '', notes: '',
             voiceConfig: { name: 'default', rate: 1.0, pitch: 1.0 },
@@ -200,6 +214,7 @@ const Dashboard = () => {
 
         setNewChallenge({
             ...challenge,
+            explanation: challenge.explanation || { type: 'text', url: '', filename: '' },
             voiceConfig: vConfig,
             playerConfig: pConfig,
             multimedia: mMedia,
@@ -650,11 +665,11 @@ const Dashboard = () => {
             </div>
 
             {!audios.some(a => a.uploaderId === user.id) && (
-                <div style={{ background: '#ef4444', color: 'white', padding: '10px', marginTop: '20px', borderRadius: '10px', textAlign: 'center', fontWeight: 'bold' }}>
-                    ⚠ ¡ATENCIÓN! Es OBLIGATORIO subir un audio identificativo (tu himno). <br />
-                    Ve a la pestaña "Música" y sube uno ahora.
+                <div style={{ background: '#765400', color: 'white', padding: '10px', marginTop: '20px', borderRadius: '10px', textAlign: 'center', fontWeight: 'bold' }}>
+                    {defaultAudio ? 'No tienes himno propio: sonará la melodía predeterminada de la familia.' : 'No tienes himno propio y la melodía familiar todavía no está configurada.'}
                 </div>
             )}
+            {user.role === 'family_admin' && !defaultAudio && <p style={{ marginTop: '12px', color: '#fbbf24' }}>Sube una melodía predeterminada en Música para quienes no tengan himno propio.</p>}
 
             <div style={{ display: 'flex', gap: '10px', marginBottom: '10px', flexWrap: 'wrap' }}>
                 <button className={`btn-secondary ${activeTab === 'challenges' ? 'active' : ''}`} onClick={() => { setActiveTab('challenges'); stopSpeak(); }} style={{ flex: 1, background: activeTab === 'challenges' ? 'var(--secondary)' : 'transparent', color: activeTab === 'challenges' ? 'white' : 'var(--text-main)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
@@ -771,7 +786,13 @@ const Dashboard = () => {
                                 </div>
 
                                 <div className="form-group">
-                                    <label style={{ display: 'block', marginBottom: '5px', color: 'var(--text-muted)' }}>Descripción (Leída por el Robot)</label>
+                                    <label style={{ display: 'block', marginBottom: '5px', color: 'var(--text-muted)' }}>¿Cómo explicas la prueba?</label>
+                                    <select className="glass-input" value={newChallenge.explanation?.type || 'text'} onChange={e => setNewChallenge({ ...newChallenge, explanation: { type: e.target.value, url: '', filename: '' } })}>
+                                        <option value="text">Texto leído por el robot</option>
+                                        <option value="audio">Mi grabación de audio</option>
+                                        <option value="video">Mi grabación de vídeo</option>
+                                    </select>
+                                    {(newChallenge.explanation?.type || 'text') === 'text' ? <>
                                     <div style={{ display: 'flex', gap: '5px', alignItems: 'flex-start' }}>
                                         <textarea className="glass-input" rows="4" value={newChallenge.text} onChange={e => setNewChallenge({ ...newChallenge, text: e.target.value })} required />
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
@@ -779,6 +800,7 @@ const Dashboard = () => {
                                             <button type="button" className="btn-danger" onClick={stopSpeak}><FaStop /></button>
                                         </div>
                                     </div>
+                                    </> : <ExplanationRecorder key={newChallenge.explanation.type} value={newChallenge.explanation} onChange={explanation => setNewChallenge(previous => ({ ...previous, explanation }))} />}
                                 </div>
 
                                 <div style={{ flex: 1 }}>
@@ -1194,6 +1216,19 @@ const Dashboard = () => {
 
                 {activeTab === 'music' && (
                     <div>
+                        <p style={{ marginBottom: '15px' }}>Si no subes un himno propio, sonará la melodía predeterminada de la familia{defaultAudio ? `: ${defaultAudio.originalName}` : ' cuando el administrador la configure'}.</p>
+                        {user.role === 'family_admin' && <form onSubmit={async e => {
+                            e.preventDefault(); if (!defaultAudioFile) return;
+                            const form = new FormData(); form.append('file', defaultAudioFile);
+                            try { const res = await axios.post('/api/audio/default', form); setDefaultAudio(res.data); setDefaultAudioFile(null); showModal('Guardado', 'Melodía familiar actualizada.'); }
+                            catch { showModal('Error', 'No se pudo subir la melodía familiar.'); }
+                        }} style={{ marginBottom: '20px', padding: '15px', background: 'rgba(255,255,255,0.05)' }}>
+                            <h3>Melodía predeterminada de la familia</h3>
+                            <p>Se usará para quienes no tengan himno propio.</p>
+                            {defaultAudio && <audio controls src={`/uploads/${defaultAudio.filename}`} />}
+                            <input type="file" accept="audio/*" onChange={e => setDefaultAudioFile(e.target.files[0])} />
+                            <button type="submit" className="btn-primary" disabled={!defaultAudioFile}>Subir melodía familiar</button>
+                        </form>}
                         <form onSubmit={handleUploadAudio} style={{ marginBottom: '20px', display: 'flex', gap: '15px', alignItems: 'flex-end', flexWrap: 'wrap', background: 'rgba(255,255,255,0.05)', padding: '15px', borderRadius: '10px' }}>
                             <div style={{ flex: '1 0 250px' }}>
                                 <label style={{ display: 'block', marginBottom: '5px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>Seleccionar archivo (Todos los formatos de audio soportados)</label>

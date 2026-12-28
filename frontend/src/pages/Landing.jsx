@@ -148,14 +148,12 @@ const Landing = () => {
                     </button>
                 </div>
 
-                {isLogin && <label style={{ display: 'block', marginBottom: '1rem' }}>
-                    <input type="checkbox" checked={adminLogin} onChange={e => setAdminLogin(e.target.checked)} /> Acceso de administrador general
-                </label>}
+                {isLogin && adminLogin && <p role="status" style={{ marginBottom: '1rem', color: 'var(--secondary)', fontSize: '0.85rem' }}>Acceso de administrador general</p>}
 
                 <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                     <input
                         type="text"
-                        placeholder="Nombre de Familia/Juego"
+                        placeholder={adminLogin && isLogin ? 'Usuario administrador' : 'Nombre de Familia/Juego'}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         className="glass-input"
@@ -237,6 +235,14 @@ const Landing = () => {
                     </button>
                 </form>
             </div>
+            {isLogin && <button
+                type="button"
+                onClick={() => { setAdminLogin(previous => !previous); setError(''); }}
+                aria-label="Acceso de administrador general"
+                aria-pressed={adminLogin}
+                title="Acceso de administrador general"
+                style={{ position: 'fixed', left: '12px', bottom: '12px', width: '44px', height: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderRadius: '50%', background: adminLogin ? 'rgba(236, 72, 153, 0.2)' : 'transparent', color: adminLogin ? 'var(--secondary)' : 'var(--text-muted)', fontSize: '1.1rem', cursor: 'pointer' }}
+            ><FaUserShield /></button>}
         </div>
     );
 };

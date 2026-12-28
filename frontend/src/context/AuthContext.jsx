@@ -54,7 +54,7 @@ export const AuthProvider = ({ children }) => {
                         // Admin logic might be different if they don't have gameInfo
                         const decoded = JSON.parse(atob(token.split('.')[1]));
                         if (decoded.user.role === 'admin') {
-                            setUser({ id: 'admin', role: 'admin', username: 'vichen' });
+                            setUser({ id: 'admin', role: 'admin' });
                         }
                     } catch (e) { logoutGame(); }
                 }
@@ -70,8 +70,9 @@ export const AuthProvider = ({ children }) => {
         // Game login only gives access to enter the game portal, doesn't give a USER token yet unless we treat 'game' as a user which we don't.
         // Wait, the requirement says "Una vez dentro del juego elegido... Pantalla de selección o creación de usuario".
         // So 'logging in to game' just stores the game ID locally to allow user-login calls.
-        setGame({ id: res.data.gameId, name });
-        sessionStorage.setItem('gameInfo', JSON.stringify({ id: res.data.gameId, name }));
+        const gameInfo = { id: res.data.gameId, name, firstUser: res.data.firstUser };
+        setGame(gameInfo);
+        sessionStorage.setItem('gameInfo', JSON.stringify(gameInfo));
         return res.data;
     };
 
@@ -85,7 +86,7 @@ export const AuthProvider = ({ children }) => {
         sessionStorage.setItem('token', res.data.token);
         setToken(res.data.token);
         // Admin user object construction 
-        setUser({ id: 'admin', role: 'admin', username: 'vichen' });
+        setUser({ id: 'admin', role: 'admin', username });
         axios.defaults.headers.common['x-auth-token'] = res.data.token;
     };
 

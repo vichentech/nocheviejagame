@@ -5,6 +5,8 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const Audio = require('../models/Audio');
+const Game = require('../models/Game');
+const User = require('../models/User');
 
 // Multer Config
 const storage = multer.diskStorage({
@@ -25,6 +27,32 @@ const upload = multer({
     limits: { fileSize: 10 * 1024 * 1024 } // 10MB limit
 });
 
+router.get('/default', auth, async (req, res) => {
+    try {
+        const game = await Game.findById(req.user.gameId).populate('defaultAudioId');
+        if (!game) return res.sendStatus(404);
+        res.json(game.defaultAudioId || null);
+    } catch { res.status(500).json({ msg: 'No se pudo consultar la melodía familiar' }); }
+});
+
+router.post('/default', auth, async (req, res, next) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user || user.role !== 'family_admin' || String(user.gameId) !== String(req.user.gameId)) return res.sendStatus(403);
+        next();
+    } catch { res.sendStatus(403); }
+}, upload.single('file'), async (req, res) => {
+    try {
+        if (!req.file || !req.file.mimetype.startsWith('audio/')) {
+            if (req.file) fs.unlink(req.file.path, () => {});
+            return res.status(400).json({ msg: 'Selecciona un archivo de audio.' });
+        }
+        const audio = await Audio.create({ filename: req.file.filename, path: req.file.path, originalName: req.file.originalname, duration: 30, purpose: 'family_default', uploaderId: req.user.id, gameId: req.user.gameId });
+        await Game.findByIdAndUpdate(req.user.gameId, { defaultAudioId: audio._id });
+        res.json(audio);
+    } catch { res.status(500).json({ msg: 'No se pudo guardar la melodía familiar.' }); }
+});
+
 // @route   POST api/audio
 // @desc    Upload an audio file
 // @access  Private
@@ -35,7 +63,8 @@ router.post('/', [auth, upload.single('file')], async (req, res) => {
         }
 
         // Check if user already has an audio file and delete it if so
-        const existingAudio = await Audio.findOne({ uploaderId: req.user.id });
+        const game = await Game.findById(req.user.gameId);
+        const existingAudio = await Audio.findOne({ uploaderId: req.user.id, purpose: { $ne: 'family_default' }, _id: { $ne: game?.defaultAudioId || null } });
         if (existingAudio) {
             // Remove from filesystem
             if (fs.existsSync(existingAudio.path)) {
@@ -96,7 +125,8 @@ router.put('/:id', auth, async (req, res) => {
 // @access  Private
 router.get('/', auth, async (req, res) => {
     try {
-        let query = { gameId: req.user.gameId, uploaderId: req.user.id };
+        const game = await Game.findById(req.user.gameId);
+        let query = { gameId: req.user.gameId, uploaderId: req.user.id, purpose: { $ne: 'family_default' }, _id: { $ne: game?.defaultAudioId || null } };
 
         // Removed family_admin exception: Everyone only sees THEIR own audio in the list
 
