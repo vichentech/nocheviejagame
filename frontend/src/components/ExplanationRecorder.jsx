@@ -22,7 +22,7 @@ export default function ExplanationRecorder({ value, onChange }) {
         try {
             const form = new FormData();
             form.append('file', file);
-            const response = await axios.post('/api/upload', form);
+            const response = await axios.post('/api/upload', form, { params: { explanation: value.type } });
             if (mounted.current) onChange({ type: value.type, url: response.data.url, filename: response.data.originalName });
         } catch { if (mounted.current) setError('No se pudo subir la grabación. Comprueba el formato y el tamaño.'); }
         finally { if (mounted.current) setBusy(false); }

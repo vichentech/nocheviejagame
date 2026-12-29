@@ -4,6 +4,7 @@ const auth = require('../middleware/auth');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const prepareExplanationAudio = require('../explanationAudio');
 
 // Multer Config
 const storage = multer.diskStorage({
@@ -43,7 +44,7 @@ const upload = multer({
 // @route   POST api/upload
 // @desc    Upload a generic file
 // @access  Private
-router.post('/', [auth, upload.single('file')], (req, res) => {
+router.post('/', [auth, upload.single('file')], async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ msg: 'No file uploaded' });
@@ -80,11 +81,20 @@ router.post('/', [auth, upload.single('file')], (req, res) => {
             }
         }
 
+        let filename = req.file.filename;
+        if (req.query.explanation === 'audio' && mime.startsWith('audio/')) {
+            try {
+                filename = await prepareExplanationAudio(filename);
+            } catch (error) {
+                console.warn('No se pudo preparar el MP3 de la explicación:', error.code);
+            }
+        }
+
         res.json({
             filename: req.file.filename,
             path: req.file.path,
             originalName: req.file.originalname,
-            url: `/uploads/${req.file.filename}`
+            url: `/uploads/${filename}`
         });
 
     } catch (err) {

@@ -27,7 +27,7 @@ export function details(c, proposer, numbers) {
     ].filter(Boolean);
 }
 
-export default function ChallengeNarration({ challenge, proposer, numbers = '', delay = 1000, setStatus, onDescription, remotePaused, onBlocked }) {
+export default function ChallengeNarration({ challenge, proposer, numbers = '', delay = 1000, setStatus, onDescription, remotePaused, onBlocked, preferredAudio }) {
     const controls = useRef(null);
     const media = useRef(null);
     const [phase, setPhase] = useState('details');
@@ -52,13 +52,16 @@ export default function ChallengeNarration({ challenge, proposer, numbers = '', 
         const config = challenge.voiceConfig;
         const name = typeof config === 'string' ? config : config?.name;
         const script = details(challenge, proposer, numbers);
-        let timer, utterance, resumeAction;
+        let timer, utterance, resumeAction, voiceWatch;
+        let voiceUnavailable = false;
         let cancelled = false;
         let waiting = false;
+        let usingPreferredAudio = Boolean(preferredAudio);
 
         function cancel() {
             cancelled = true;
             clearTimeout(timer);
+            clearInterval(voiceWatch);
             if (utterance) {
                 utterance.onend = utterance.onerror = null;
                 synth.cancel();
@@ -84,7 +87,7 @@ export default function ChallengeNarration({ challenge, proposer, numbers = '', 
             else action();
         }
         function say(text, next) {
-            if (!synth || !window.SpeechSynthesisUtterance) {
+            if (voiceUnavailable || !synth || !window.SpeechSynthesisUtterance) {
                 setError('Este dispositivo no dispone de voz. Puedes leer la prueba en pantalla.');
                 next();
                 return;
@@ -97,7 +100,8 @@ export default function ChallengeNarration({ challenge, proposer, numbers = '', 
             utterance.pitch = config?.pitch || 1;
             const advance = () => {
                 if (cancelled) return;
-                utterance.onend = utterance.onerror = null;
+                clearInterval(voiceWatch);
+                utterance.onstart = utterance.onend = utterance.onerror = null;
                 utterance = null;
                 run(next);
             };
@@ -106,21 +110,50 @@ export default function ChallengeNarration({ challenge, proposer, numbers = '', 
                 setError('No se pudo leer la voz en este dispositivo.');
                 advance();
             };
-            synth.speak(utterance);
+            let started = false;
+            let elapsed = 0;
+            utterance.onstart = () => { started = true; elapsed = 0; };
+            voiceWatch = setInterval(() => {
+                if (waiting || cancelled) return;
+                elapsed += 250;
+                const limit = started ? Math.max(15000, text.length * 150 / utterance.rate) : 5000;
+                if (elapsed < limit) return;
+                voiceUnavailable = true;
+                utterance.onstart = utterance.onend = utterance.onerror = null;
+                synth.cancel();
+                setError('La voz de la TV no responde. Se continuará con la grabación. Puedes elegir sonido en el móvil para escuchar el texto.');
+                advance();
+            }, 250);
+            try {
+                if (synth.paused) synth.resume();
+                synth.speak(utterance);
+            } catch {
+                voiceUnavailable = true;
+                advance();
+            }
         }
         async function playMedia() {
+            const source = player.src;
             try {
                 await player.play();
-                if (!cancelled) { setBlocked(false); setError(''); }
+                if (!cancelled && player.src === source) { setBlocked(false); setError(''); }
             } catch (e) {
-                if (cancelled || waiting) return;
+                if (cancelled || waiting || player.src !== source) return;
                 if (e.name === 'NotAllowedError') {
-                    setError('El navegador ha bloqueado la reproducción automática. Pulsa Continuar.');
+                    setError('El navegador ha bloqueado la reproducción automática. Pulsa Continuar en esta pantalla.');
                     setBlocked(true);
                     setPaused(true);
                     waiting = true;
-                } else finish('No se pudo reproducir la grabación. Comprueba el archivo o el formato.');
+                } else mediaFailed('No se pudo reproducir la grabación. Comprueba el archivo o el formato.');
             }
+        }
+        function mediaFailed(message) {
+            if (cancelled) return;
+            if (usingPreferredAudio) {
+                usingPreferredAudio = false;
+                player.src = challenge.explanation.url;
+                if (!waiting) playMedia();
+            } else finish(message);
         }
         function explain() {
             setPhase('description');
@@ -129,9 +162,10 @@ export default function ChallengeNarration({ challenge, proposer, numbers = '', 
                 else finish();
                 return;
             }
-            player.currentTime = 0;
             player.onended = () => finish();
-            player.onerror = () => finish('No se pudo cargar la grabación.');
+            player.onerror = () => mediaFailed('No se pudo cargar la grabación.');
+            if (usingPreferredAudio) player.src = preferredAudio;
+            else if (player.readyState > 0) player.currentTime = 0;
             playMedia();
         }
         function nextDetail() {
@@ -162,12 +196,13 @@ export default function ChallengeNarration({ challenge, proposer, numbers = '', 
         timer = setTimeout(() => {
             setPhase('details');
             setError('');
+            setBlocked(false);
             setPaused(waiting);
             setStatus?.('ANNOUNCING');
             run(nextDetail);
         }, 0);
         return cancel;
-    }, [challenge, delay, numbers, proposer, replay, setStatus, remote, onBlocked]);
+    }, [challenge, delay, numbers, proposer, replay, setStatus, remote, onBlocked, preferredAudio]);
 
     useEffect(() => {
         if (remote && remotePaused !== paused && phase !== 'done' && !blocked) controls.current.toggle();
@@ -178,11 +213,14 @@ export default function ChallengeNarration({ challenge, proposer, numbers = '', 
             {paused ? 'En pausa' : ({ details: 'Detalles de la prueba', delay: 'A continuación, la descripción…',
                 description: 'Descripción', done: 'Explicación terminada' })[phase]}
         </p>
-        {type !== 'text' && <Player ref={media} src={challenge.explanation?.url} playsInline
+        {type !== 'text' && <Player ref={media} src={preferredAudio ? undefined : challenge.explanation?.url} playsInline
             aria-label="Grabación de la prueba" controls={!remote && phase === 'done'} preload="auto"
             style={{ width: '100%', maxHeight: remote ? '48vh' : '42vh', borderRadius: 10, display: phase === 'details' ? 'none' : 'block' }} />}
         {error && <p role="alert" style={{ color: '#fbbf24' }}>{error}</p>}
-        {remote ? (paused && blocked && <button className="btn-secondary" onClick={() => controls.current.toggle()}>Continuar</button>) :
+        {remote ? <div>
+            {paused && blocked && <button autoFocus className="btn-secondary" onClick={() => controls.current.toggle()}>Continuar</button>}
+            <button className="btn-secondary" onClick={() => setReplay(n => n + 1)}>Repetir explicación en TV</button>
+        </div> :
         <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 10 }}>
             {phase === 'done' ?
                 <button type="button" className="btn-secondary" onClick={() => setReplay(n => n + 1)}><FaRedo /> Repetir</button> :

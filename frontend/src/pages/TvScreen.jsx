@@ -20,9 +20,12 @@ function Narration({ state, feedback }) {
         if (status === 'READY_TO_PLAY') feedback(id, 'ended');
     }, [id, feedback]);
     const blocked = useCallback(() => feedback(id, 'blocked'), [id, feedback]);
+    const url = script.explanation.url;
+    const preferredAudio = script.explanation.type === 'audio' && /\.(webm|ogg|mp4|m4a|mpeg)$/i.test(url)
+        ? url + '.tv.mp3' : '';
     return <ChallengeNarration challenge={script} proposer={state.proposer}
         numbers={state.generatedNumbers.join(', ')} delay={2000}
-        remotePaused={!!state.paused} setStatus={finish} onBlocked={blocked} />;
+        remotePaused={!!state.paused} setStatus={finish} onBlocked={blocked} preferredAudio={preferredAudio} />;
 }
 
 function Soundtrack({ src, hymn, playId, feedback }) {
@@ -144,10 +147,20 @@ export default function TvScreen() {
     }, [status, tvSound]);
 
     function activate() {
+        setNotice('');
+        if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+            // Call from the remote-control gesture to activate the speech engine.
+            if (status !== 'ANNOUNCING') {
+                const greeting = new SpeechSynthesisUtterance('Sonido de la televisión activado');
+                greeting.lang = 'es-ES';
+                greeting.onerror = () => setNotice('La voz no está disponible. Puedes elegir sonido en el móvil.');
+                window.speechSynthesis.speak(greeting);
+            }
+        } else setNotice('Esta TV no dispone de voz. Puedes elegir sonido en el móvil.');
         const Context = window.AudioContext || window.webkitAudioContext;
         if (Context) {
             context.current ??= new Context();
-            context.current.resume().then(() => setEnabled(true)).catch(() => setNotice('Elige el sonido del móvil si no oyes la TV.'));
+            context.current.resume().then(() => { setEnabled(true); tickSound(context.current, 1); }).catch(() => setNotice('Elige el sonido del móvil si no oyes la TV.'));
         } else setEnabled(true);
         const root = document.documentElement;
         const request = root.requestFullscreen || root.webkitRequestFullscreen;
@@ -161,7 +174,7 @@ export default function TvScreen() {
             <strong><FaTv /> {screen?.name || 'Nochevieja en familia'}</strong>
             <div>
                 {linked && state.status && <span>{tvSound ? 'Sonido en TV' : 'Sonido en móvil'}</span>}
-                <button autoFocus onClick={activate}>{enabled ? <><FaExpand /> Pantalla completa</> : <><FaVolumeUp /> Activar sonido y pantalla completa</>}</button>
+                <button autoFocus onClick={activate}>{enabled ? <><FaExpand /> Probar sonido y pantalla completa</> : <><FaVolumeUp /> Activar sonido y pantalla completa</>}</button>
                 {linked && <button onClick={unlink}>Desvincular</button>}
             </div>
         </header>
