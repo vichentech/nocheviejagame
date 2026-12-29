@@ -79,7 +79,7 @@ router.put('/users/:id/permissions', [auth, familyAdminAuth], async (req, res) =
 // @route   PUT /api/family/game
 // @desc    Update my game (Name, Password, Config)
 router.put('/game', [auth, familyAdminAuth], async (req, res) => {
-    const { name, password, minTime, maxTime, defaultParticipants } = req.body;
+    const { name, password, minTime, maxTime, defaultParticipants, manualMode } = req.body;
     try {
         const game = await Game.findById(req.user.gameId);
         if (!game) return res.status(404).json({ msg: 'Game not found' });
@@ -92,9 +92,16 @@ router.put('/game', [auth, familyAdminAuth], async (req, res) => {
 
         // Update Config
         if (!game.config) game.config = {};
-        if (minTime !== undefined) game.config.minTime = parseInt(minTime);
-        if (maxTime !== undefined) game.config.maxTime = parseInt(maxTime);
-        if (defaultParticipants !== undefined) game.config.defaultParticipants = parseInt(defaultParticipants);
+        const min = Number(minTime ?? game.config.minTime);
+        const max = Number(maxTime ?? game.config.maxTime);
+        const count = Number(defaultParticipants ?? game.config.defaultParticipants);
+        if (![min, max, count].every(Number.isSafeInteger) || min < 1 || min > max || count < 1 || count > 10000) {
+            return res.status(400).json({ msg: 'Usa segundos enteros, con mínimo de 1 y máximo igual o mayor. Participantes de 1 a 10 000.' });
+        }
+        if (minTime !== undefined) game.config.minTime = min;
+        if (maxTime !== undefined) game.config.maxTime = max;
+        if (defaultParticipants !== undefined) game.config.defaultParticipants = count;
+        if (typeof manualMode === 'boolean') game.config.manualMode = manualMode;
 
         await game.save();
         res.json({ msg: 'Game updated successfully' });

@@ -1,0 +1,20 @@
+.round-board {
+  display: grid;
+  gap: 12px;
+  padding: 0 16px 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.round-board:empty { display: none; }
+.round-board > div { background: rgba(15,23,42,.48); border-radius: 12px; padding: 14px; }
+.round-board h3 { color: #a5f3fc; font-size: 1.05rem; }
+.round-board article { border-top: 1px solid var(--glass-border); margin-top: 10px; padding-top: 10px; }
+.round-board p { margin-top: 6px; }
+.round-board button { margin-top: 10px; font-size: .85rem; padding: 10px 14px; }
+.round-board small { color: var(--text-muted); }
+.round-board summary { cursor: pointer; color: #fbbf24; }
+.round-board [role="alert"] { color: #fca5a5; }
+.round-players { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.round-players > * { border-radius: 8px; background: rgba(255,255,255,.09); padding: 10px; }
+.round-players label { cursor: pointer; }
+.round-players input { accent-color: var(--secondary); }

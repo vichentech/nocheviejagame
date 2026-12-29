@@ -47,7 +47,7 @@ router.post('/default', auth, async (req, res, next) => {
             if (req.file) fs.unlink(req.file.path, () => {});
             return res.status(400).json({ msg: 'Selecciona un archivo de audio.' });
         }
-        const audio = await Audio.create({ filename: req.file.filename, path: req.file.path, originalName: req.file.originalname, duration: 30, purpose: 'family_default', uploaderId: req.user.id, gameId: req.user.gameId });
+        const audio = await Audio.create({ filename: req.file.filename, path: req.file.path, originalName: req.file.originalname, purpose: 'family_default', uploaderId: req.user.id, gameId: req.user.gameId });
         await Game.findByIdAndUpdate(req.user.gameId, { defaultAudioId: audio._id });
         res.json(audio);
     } catch { res.status(500).json({ msg: 'No se pudo guardar la melodía familiar.' }); }
@@ -62,6 +62,11 @@ router.post('/', [auth, upload.single('file')], async (req, res) => {
             return res.status(400).json({ msg: 'No file uploaded' });
         }
 
+        const duration = Number(req.body.duration ?? 20);
+        if (!Number.isInteger(duration) || duration < 5 || duration > 20) {
+            fs.unlink(req.file.path, () => {});
+            return res.status(400).json({ msg: 'El himno debe durar entre 5 y 20 segundos.' });
+        }
         // Check if user already has an audio file and delete it if so
         const game = await Game.findById(req.user.gameId);
         const existingAudio = await Audio.findOne({ uploaderId: req.user.id, purpose: { $ne: 'family_default' }, _id: { $ne: game?.defaultAudioId || null } });
@@ -78,7 +83,7 @@ router.post('/', [auth, upload.single('file')], async (req, res) => {
             filename: req.file.filename,
             path: req.file.path,
             originalName: req.file.originalname,
-            duration: req.body.duration || 30,
+            duration,
             uploaderId: req.user.id,
             gameId: req.user.gameId
         });
@@ -110,7 +115,10 @@ router.put('/:id', auth, async (req, res) => {
             return res.status(401).json({ msg: 'Not authorized' });
         }
 
-        if (duration) audio.duration = duration;
+        if (!Number.isInteger(Number(duration)) || duration < 5 || duration > 20) {
+            return res.status(400).json({ msg: 'El himno debe durar entre 5 y 20 segundos.' });
+        }
+        audio.duration = Number(duration);
 
         await audio.save();
         res.json(audio);

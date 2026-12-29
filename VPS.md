@@ -12,4 +12,10 @@ La base de datos y los archivos subidos usan volúmenes Docker separados; haz co
 
 ## Pantalla de TV
 
-El administrador familiar puede generar un enlace desde la pantalla de juego. Ábrelo en el navegador de la TV o utiliza el código QR en otro dispositivo conectado a la pantalla. El enlace permite ver la partida durante 12 horas: compártelo solo con las personas que deban verla. La voz y los sonidos se reproducen en el dispositivo del anfitrión; la TV muestra la información visual y se actualiza cada dos segundos. Si la conexión se interrumpe, la pantalla conserva la última información recibida hasta reconectar.
+1. Abre `https://nocheviejagame.vichentech.es/tv` en el navegador de la televisión. En otro servidor usa su dominio seguido de `/tv`. Con el mando pulsa **Activar sonido y pantalla completa**.
+2. En el móvil del administrador de la familia, abre **Jugar → Conectar pantalla de TV**. Introduce las seis cifras que muestra la tele y pulsa **Vincular**. El código es de un solo uso y cambia cada cinco minutos mientras espera.
+3. Elige **TV** o **Móvil** para el sonido. Si la televisión no admite la voz o el formato de la grabación, elige el móvil. También puedes abrir la vista de TV en un portátil conectado por HDMI.
+4. Mantén **Jugar** abierto en el móvil para dirigir la partida. La tele muestra tiempos, pruebas y marcador. En el móvil usa **Finalizar prueba** cuando corresponda y **Marcar perdedores** para guardar cada resultado. También puedes cerrar una prueba sin perdedores.
+5. La vinculación dura hasta 12 horas. La misma pestaña de TV puede recargarse y reintenta la conexión si se corta la red. Usa **Desvincular** al acabar o antes de cambiar de pantalla. Si se ha cerrado la pestaña, desvincula desde el móvil y usa el nuevo código.
+
+También se puede generar un enlace privado o QR desde el móvil. Cualquier persona con el enlace puede ver esa partida mientras siga vigente.

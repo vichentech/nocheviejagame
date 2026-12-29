@@ -1,0 +1,45 @@
+.install-app {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  margin: 1rem auto 0;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  color: #a5f3fc;
+  background: rgba(6, 182, 212, 0.08);
+  border: 1px solid rgba(103, 232, 249, 0.28);
+  border-radius: 2rem;
+  font: 500 0.95rem var(--font-main);
+  cursor: pointer;
+}
+
+.install-app:hover,
+.install-app:focus-visible {
+  background: rgba(6, 182, 212, 0.2);
+}
+
+@media (display-mode: standalone), (display-mode: window-controls-overlay) {
+  .install-app { display: none; }
+}
+
+.install-help {
+  margin: auto;
+  width: min(390px, 92vw);
+  padding: 1.5rem;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
+  background: #1e293b;
+  color: var(--text-main);
+  line-height: 1.5;
+  text-align: left;
+}
+
+.install-help::backdrop { background: rgb(0 0 0 / 70%); }
+.install-help h2 { font-size: 1.4rem; margin-bottom: 1rem; }
+.install-help ol { padding-left: 1.2rem; }
+.install-help li + li { margin-top: 0.6rem; }
+.install-help li::marker { color: #67e8f9; }
+.install-help svg { vertical-align: text-bottom; color: #67e8f9; }
+.install-help button { width: 100%; margin-top: 1rem; }
+.install-note { color: #cbd5e1; font-size: 0.9rem; margin-top: 1rem; }

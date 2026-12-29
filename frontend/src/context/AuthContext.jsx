@@ -39,7 +39,7 @@ export const AuthProvider = ({ children }) => {
                         setUser(userData);
 
                         // Valid Token & Game -> Fetch Full Game Config
-                        fetchGameData();
+                        await fetchGameData();
 
                     } catch (err) {
                         // If token invalid, clear it
@@ -56,13 +56,19 @@ export const AuthProvider = ({ children }) => {
                         if (decoded.user.role === 'admin') {
                             setUser({ id: 'admin', role: 'admin' });
                         }
-                    } catch (e) { logoutGame(); }
+                    } catch { logoutGame(); }
                 }
             }
             setLoading(false);
         };
         checkAuth();
     }, [token]);
+
+    const updatePlaySettings = (gameId, values) => {
+        setGame(current => current?.id === gameId
+            ? { ...current, config: { ...current.config, ...values } }
+            : current);
+    };
 
     const loginGame = async (name, password) => {
         const res = await axios.post('/api/auth/game/login', { name, password });
@@ -108,7 +114,7 @@ export const AuthProvider = ({ children }) => {
         axios.defaults.headers.common['x-auth-token'] = res.data.token;
     };
 
-    const logoutGame = () => {
+    function logoutGame() {
         sessionStorage.removeItem('gameAccess');
         sessionStorage.removeItem('token');
         setToken(null);
@@ -116,7 +122,7 @@ export const AuthProvider = ({ children }) => {
         sessionStorage.removeItem('gameInfo');
         setGame(null);
         delete axios.defaults.headers.common['x-auth-token'];
-    };
+    }
 
     const logoutUser = () => {
         sessionStorage.removeItem('token');
@@ -131,7 +137,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     return (
-        <AuthContext.Provider value={{ user, game, loginGame, registerGame, loginUser, registerUser, loginAdmin, logoutGame, logoutUser, loading, fetchGameData }}>
+        <AuthContext.Provider value={{ user, game, loginGame, registerGame, loginUser, registerUser, loginAdmin, logoutGame, logoutUser, loading, fetchGameData, updatePlaySettings }}>
             {children}
         </AuthContext.Provider>
     );

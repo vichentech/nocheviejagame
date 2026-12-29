@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Actualizar el juego de Nochevieja</title>
+  <style>
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #17172b; color: #fff; font: 1.1rem/1.5 system-ui, sans-serif; }
+    main { max-width: 32rem; padding: 2rem; }
+    h1 { font-size: 1.6rem; }
+    a { color: #ffc96e; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Juego de Nochevieja</h1>
+    <p id="estado" role="status">Actualizando la aplicación en este navegador…</p>
+    <a href="/?actualizado=2026">Abrir el juego</a>
+  </main>
+  <script>
+    // The previous site's worker excluded /runtime-shell/ from cached navigation.
+    // Use a distinct URL so the browser installs the new worker immediately.
+    const workers = navigator.serviceWorker;
+    const script = new URL('/sw.js?nochevieja=2026', location.origin);
+    const openGame = () => location.replace('/?actualizado=2026');
+    const showHelp = () => {
+      document.querySelector('#estado').textContent =
+        'No se pudo completar la actualización. Cierra las demás pestañas de este dominio y vuelve a cargar esta página.';
+    };
+    if (!workers) {
+      openGame();
+    } else {
+      const timer = setTimeout(showHelp, 15000);
+      function checkController() {
+        if (workers.controller?.scriptURL === script.href) {
+          clearTimeout(timer);
+          workers.removeEventListener('controllerchange', checkController);
+          openGame();
+        }
+      }
+      workers.addEventListener('controllerchange', checkController);
+      workers.register(script.href, { scope: '/', updateViaCache: 'none' })
+        .then(checkController)
+        .catch(showHelp);
+    }
+  </script>
+</body>
+</html>

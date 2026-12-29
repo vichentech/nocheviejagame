@@ -6,7 +6,6 @@ const User = require('../models/User');
 const Audio = require('../models/Audio');
 const Game = require('../models/Game');
 const mongoose = require('mongoose');
-const jwt = require('jsonwebtoken');
 
 const playAuth = async (req, res, next) => {
     try {
@@ -24,55 +23,106 @@ const playAuth = async (req, res, next) => {
 const manualAuth = (req, res, next) => req.player.role === 'family_admin'
     ? next() : res.status(403).json({ msg: 'Solo el administrador puede elegir pruebas.' });
 
-router.post('/screen/link', [auth, playAuth, manualAuth], (req, res) => {
-    res.json({ token: jwt.sign({ screenGameId: String(req.user.gameId) }, process.env.JWT_SECRET, { expiresIn: '12h' }) });
+router.use('/screen', require('./screen')([auth, playAuth, manualAuth]));
+
+// A round only advances when somebody presses "Jugar ahora". Previews, draws
+// and skips never consume the duration of another challenge.
+const isFinished = (round, number, now) => Boolean(round.finishedAt ||
+    (round.endsAt && round.endsAt.getTime() <= now) ||
+    (round.endsOnRound && round.endsOnRound <= number));
+
+router.post('/rounds', [auth, playAuth], async (req, res) => {
+    try {
+        const { challengeId, roundId } = req.body;
+        if (!mongoose.isObjectIdOrHexString(challengeId) || typeof roundId !== 'string' || !/^[\w-]{1,100}$/.test(roundId)) {
+            return res.status(400).json({ msg: 'Datos de ronda no válidos.' });
+        }
+        const gameId = req.user.gameId;
+        const challenge = await Challenge.findOne({ _id: challengeId, gameId });
+        if (!challenge) return res.sendStatus(404);
+        const game = await Game.findById(gameId).select('roundNumber openRounds results.roundId');
+        const started = game.openRounds.find(r => r.roundId === roundId);
+        if (started && String(started.challengeId) === challengeId) return res.json(started);
+        if (game.results.some(r => r.roundId === roundId)) return res.status(409).json({ msg: 'Esta ronda está cerrada.' });
+
+        const now = new Date();
+        const number = game.roundNumber + 1;
+        const durationType = challenge.durationType || 'fixed';
+        const round = {
+            roundId, number, challengeId, challengeTitle: challenge.title,
+            punishment: challenge.punishment || '', durationType, startedAt: now, startedBy: req.player._id
+        };
+        if (durationType === 'fixed' && challenge.timeLimit > 0) {
+            round.endsAt = new Date(now.getTime() + challenge.timeLimit * 1000);
+        } else if (durationType === 'untilNext' || durationType === 'multiChallenge') {
+            round.endsOnRound = number + (durationType === 'untilNext' ? 1 : Math.max(1, challenge.durationLimit || 1));
+        }
+        // Compare and increment in the same write, including games created before roundNumber existed.
+        const update = await Game.updateOne({
+            _id: gameId, roundNumber: game.roundNumber || { $in: [null, 0] },
+            'openRounds.roundId': { $ne: roundId }, 'results.roundId': { $ne: roundId }
+        }, { $inc: { roundNumber: 1 }, $push: { openRounds: round } });
+        if (!update.modifiedCount) return res.status(409).json({ msg: 'Otra ronda ha comenzado. Vuelve a intentarlo.' });
+        res.status(201).json(round);
+    } catch { res.status(500).json({ msg: 'No se pudo iniciar la ronda.' }); }
 });
 
-router.get('/screen', async (req, res) => {
+router.post('/rounds/:id/finish', [auth, playAuth], async (req, res) => {
     try {
-        const payload = jwt.verify(req.header('x-screen-token'), process.env.JWT_SECRET);
-        if (!payload.screenGameId) return res.sendStatus(403);
-        const game = await Game.findById(payload.screenGameId).select('name screenState');
-        if (!game) return res.sendStatus(404);
-        res.set('Cache-Control', 'no-store').json({ name: game.name, state: game.screenState });
-    } catch { res.status(401).json({ msg: 'El enlace de TV ha caducado.' }); }
-});
-
-router.put('/screen', [auth, playAuth, manualAuth], async (req, res) => {
-    try {
-        const { status, countdown, proposer, title, text, punishment, activeChallenges, generatedNumbers, scores } = req.body;
-        const state = { status, countdown, proposer, title, text, punishment, activeChallenges, generatedNumbers, scores, updatedAt: new Date() };
-        await Game.findByIdAndUpdate(req.user.gameId, { screenState: state });
+        const filter = { roundId: req.params.id, finishedAt: null };
+        if (req.player.role !== 'family_admin') filter.startedBy = req.player._id;
+        const update = await Game.updateOne({ _id: req.user.gameId, openRounds: { $elemMatch: filter } },
+            { $set: { 'openRounds.$.finishedAt': new Date() } });
+        if (!update.modifiedCount) return res.status(409).json({ msg: 'No hay una ronda abierta que puedas finalizar.' });
         res.sendStatus(204);
-    } catch { res.status(500).json({ msg: 'No se pudo actualizar la pantalla.' }); }
+    } catch { res.status(500).json({ msg: 'No se pudo finalizar la prueba.' }); }
 });
 
 router.get('/results', [auth, playAuth], async (req, res) => {
     try {
-        const game = await Game.findById(req.user.gameId).select('results');
+        const game = await Game.findById(req.user.gameId).select('results openRounds roundNumber');
         if (!game) return res.sendStatus(404);
         const scores = {};
-        for (const result of game.results || []) {
+        for (const result of game.results) {
             for (const loser of result.losers) {
                 const id = String(loser.userId);
                 if (!scores[id]) scores[id] = { userId: id, username: loser.username, losses: 0 };
                 scores[id].losses++;
             }
         }
-        res.json({ results: game.results || [], scores: Object.values(scores).sort((a, b) => b.losses - a.losses) });
+        const now = Date.now();
+        const rounds = game.openRounds.map(round => ({
+            ...round.toObject(),
+            remaining: round.endsOnRound ? Math.max(0, round.endsOnRound - game.roundNumber) : null,
+            finished: isFinished(round, game.roundNumber, now)
+        }));
+        res.set('Cache-Control', 'no-store').json({
+            now, rounds, results: game.results, scores: Object.values(scores).sort((a, b) => b.losses - a.losses)
+        });
     } catch { res.status(500).json({ msg: 'No se pudo cargar el marcador.' }); }
 });
 
 router.post('/results', [auth, playAuth, manualAuth], async (req, res) => {
     try {
-        const { roundId, challengeId, loserIds } = req.body;
-        if (typeof roundId !== 'string' || !roundId || roundId.length > 100 || !Array.isArray(loserIds) || loserIds.length > 100 || new Set(loserIds).size !== loserIds.length) return res.status(400).json({ msg: 'Resultado no válido.' });
-        const challenge = await Challenge.findOne({ _id: challengeId, gameId: req.user.gameId });
-        const users = await User.find({ _id: { $in: loserIds }, gameId: req.user.gameId }).select('username');
-        if (!challenge || users.length !== loserIds.length) return res.status(400).json({ msg: 'Reto o participantes no válidos.' });
-        const result = { roundId, challengeTitle: challenge.title, punishment: challenge.punishment || '', losers: users.map(user => ({ userId: user._id, username: user.username })) };
-        const game = await Game.findOneAndUpdate({ _id: req.user.gameId, 'results.roundId': { $ne: roundId } }, { $push: { results: result } });
-        if (!game) return res.status(409).json({ msg: 'Este resultado ya está registrado.' });
+        const { roundId, loserIds } = req.body;
+        if (typeof roundId !== 'string' || !Array.isArray(loserIds) || loserIds.length > 100 ||
+            !loserIds.every(id => typeof id === 'string' && /^[a-f0-9]{24}$/.test(id)) ||
+            new Set(loserIds).size !== loserIds.length) return res.status(400).json({ msg: 'Resultado no válido.' });
+
+        const gameId = req.user.gameId;
+        const game = await Game.findById(gameId).select('openRounds roundNumber');
+        const round = game.openRounds.find(item => item.roundId === roundId);
+        if (!round || !isFinished(round, game.roundNumber, Date.now())) {
+            return res.status(409).json({ msg: 'La prueba sigue activa o ya está cerrada.' });
+        }
+        const users = await User.find({ _id: { $in: loserIds }, gameId }).select('username');
+        if (users.length !== loserIds.length) return res.status(400).json({ msg: 'Participantes no válidos.' });
+        const { challengeTitle, challengeId, number, punishment, startedAt } = round;
+        const result = { roundId, challengeTitle, challengeId, number, punishment, startedAt,
+            losers: users.map(user => ({ userId: user._id, username: user.username })) };
+        const update = await Game.updateOne({ _id: gameId, 'openRounds.roundId': roundId, 'results.roundId': { $ne: roundId } },
+            { $pull: { openRounds: { roundId } }, $push: { results: result } });
+        if (!update.modifiedCount) return res.status(409).json({ msg: 'Este resultado ya está registrado.' });
         res.status(201).json({ msg: 'Resultado guardado.' });
     } catch { res.status(500).json({ msg: 'No se pudo guardar el resultado.' }); }
 });

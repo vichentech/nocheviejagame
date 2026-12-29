@@ -1,10 +1,26 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { FaPlay, FaPause, FaStop, FaPlus, FaSignOutAlt, FaCrown, FaUser, FaSave, FaTrash, FaEdit, FaKey, FaCog, FaUsers, FaImage, FaVideo, FaFileAlt, FaMusic, FaYoutube, FaCheck, FaTimes, FaLock, FaGamepad, FaHammer, FaBullhorn, FaGavel, FaList } from 'react-icons/fa';
+import { FaPlay, FaStop, FaPlus, FaSignOutAlt, FaCrown, FaUser, FaSave, FaTrash, FaEdit, FaKey, FaCog, FaUsers, FaImage, FaVideo, FaFileAlt, FaMusic, FaYoutube, FaCheck, FaTimes, FaLock, FaGamepad, FaHammer, FaBullhorn, FaGavel, FaList } from 'react-icons/fa';
 import Modal from '../components/Modal';
 import ExplanationRecorder from '../components/ExplanationRecorder';
+import ChallengeNarration from '../components/ChallengeNarration';
+
+function limitHymn({ currentTarget: player }) {
+    if (player.currentTime >= 20) {
+        player.pause();
+        player.currentTime = 0;
+    }
+}
+
+function preferredVoice(key) {
+    try {
+        return JSON.parse(localStorage.getItem(key)) || { name: 'default', rate: 1, pitch: 1 };
+    } catch {
+        return { name: 'default', rate: 1, pitch: 1 };
+    }
+}
 
 const Dashboard = () => {
     const { user, game, logoutUser, logoutGame, fetchGameData } = useAuth();
@@ -27,36 +43,56 @@ const Dashboard = () => {
     const [configParticipants, setConfigParticipants] = useState(1);
 
     // Form States
-    const [newChallenge, setNewChallenge] = useState({
+    const voiceKey = 'nochevieja.voice.' + user.id;
+    const [newChallenge, setNewChallenge] = useState(() => ({
         title: '', text: '', timeLimit: 60,
         explanation: { type: 'text', url: '', filename: '' },
         durationLimit: 1, durationType: 'fixed', // 'fixed', 'untilNext', 'multiChallenge'
         participants: 1, objects: '', description: '', rules: '', notes: '',
-        voiceConfig: { name: 'default', rate: 1.0, pitch: 1.0 },
+        voiceConfig: preferredVoice(voiceKey),
         punishment: '',
         playerConfig: { targetType: 'all', grouping: 'individual', position: 'none', positionOffset: 0, ageRange: 'all', customText: '' },
         multimedia: { image: null, audio: null, video: null, document: null }
-    });
+    }));
     const [formTab, setFormTab] = useState('game'); // game, players, tools, rules, customization
     const [uploadingMedia, setUploadingMedia] = useState(false);
     const [editingId, setEditingId] = useState(null);
     const [audioFile, setAudioFile] = useState(null);
-    const [audioDuration, setAudioDuration] = useState(30);
+    const [audioDuration, setAudioDuration] = useState(20);
+    const [preview, setPreview] = useState(null);
     const [defaultAudio, setDefaultAudio] = useState(null);
     const [defaultAudioFile, setDefaultAudioFile] = useState(null);
     const [voices, setVoices] = useState([]);
     const synthRef = useRef(window.speechSynthesis);
+
+    function updateVoice(change) {
+        const voiceConfig = { ...newChallenge.voiceConfig, ...change };
+        setNewChallenge({ ...newChallenge, voiceConfig });
+        try { localStorage.setItem(voiceKey, JSON.stringify(voiceConfig)); }
+        catch { /* Private browsing may disable storage. */ }
+    }
+
+    const fetchAudios = useCallback(async () => {
+        try {
+            const res = await axios.get('/api/audio');
+            const list = Array.isArray(res.data) ? res.data : res.data.audios || [];
+            setAudios(list);
+            const myAudio = list.find(a => a.uploaderId === user.id);
+            if (myAudio?.duration) setAudioDuration(Math.min(20, myAudio.duration));
+        } catch (err) { console.error(err); }
+    }, [user.id]);
 
     useEffect(() => {
         fetchChallenges();
         fetchAudios();
         axios.get('/api/audio/default').then(res => setDefaultAudio(res.data)).catch(console.error);
         const loadVoices = () => {
-            const vs = synthRef.current.getVoices();
+            const vs = synthRef.current?.getVoices() || [];
             setVoices(vs);
         };
         loadVoices();
-        synthRef.current.onvoiceschanged = loadVoices;
+        const synth = synthRef.current;
+        synth?.addEventListener('voiceschanged', loadVoices);
 
         // Load Config from Game Context (Database) or Fallback
         if (game?.config) {
@@ -69,7 +105,8 @@ const Dashboard = () => {
             setConfigMaxTime(localStorage.getItem('maxTime') || 300);
             setConfigParticipants(localStorage.getItem('defaultParticipants') || 1);
         }
-    }, [game]); // Re-run when game context updates
+        return () => synth?.removeEventListener('voiceschanged', loadVoices);
+    }, [game, fetchAudios]);
 
     // Auto-select Spanish voice if 'default' and available
     useEffect(() => {
@@ -82,7 +119,7 @@ const Dashboard = () => {
                 }));
             }
         }
-    }, [voices, activeTab]); // Run when voices load or tab changes (reset)
+    }, [voices, activeTab, newChallenge.voiceConfig.name]);
 
     // Player Constraint Logic: forward -> participants = 1
     useEffect(() => {
@@ -91,7 +128,7 @@ const Dashboard = () => {
                 setNewChallenge(prev => ({ ...prev, participants: 1 }));
             }
         }
-    }, [newChallenge.playerConfig.targetType]);
+    }, [newChallenge.playerConfig.targetType, newChallenge.participants]);
 
     useEffect(() => {
         if (user.role === 'family_admin') {
@@ -107,21 +144,6 @@ const Dashboard = () => {
         try {
             const res = await axios.get('/api/challenges');
             setChallenges(res.data);
-        } catch (err) { console.error(err); }
-    };
-
-    const fetchAudios = async () => {
-        try {
-            const res = await axios.get('/api/audio');
-            // Check if response is array (some versions) or object (others)
-            const list = Array.isArray(res.data) ? res.data : res.data.audios || [];
-            setAudios(list);
-
-            // Sync slider to current user audio if exists
-            const myAudio = list.find(a => a.uploaderId === user.id);
-            if (myAudio && myAudio.duration) {
-                setAudioDuration(myAudio.duration);
-            }
         } catch (err) { console.error(err); }
     };
 
@@ -165,22 +187,22 @@ const Dashboard = () => {
             resetForm();
             fetchChallenges();
             setActiveTab('challenges');
-        } catch (err) {
+        } catch {
             showModal('Error', 'No se pudo guardar la prueba');
         }
     };
 
     const resetForm = () => {
-        setNewChallenge(prev => ({
+        setNewChallenge({
             title: '', text: '', timeLimit: 60,
             explanation: { type: 'text', url: '', filename: '' },
             durationLimit: 1, durationType: 'fixed',
             participants: 1, objects: '', description: '', rules: '', notes: '',
-            voiceConfig: { name: 'default', rate: 1.0, pitch: 1.0 },
+            voiceConfig: preferredVoice(voiceKey),
             punishment: '',
             playerConfig: { targetType: 'all', grouping: 'individual', position: 'none', positionOffset: 0, ageRange: 'all', customText: '' },
             multimedia: { image: null, audio: null, video: null, document: null }
-        }));
+        });
         setFormTab('game');
         setEditingId(null);
     };
@@ -209,8 +231,8 @@ const Dashboard = () => {
 
         // Infer durationMode from legacy data if missing
         let dType = challenge.durationType || 'fixed';
-        if (challenge.timeLimit === 0) dType = 'untilNext';
-        else if (challenge.timeLimit === -1) dType = 'multiChallenge';
+        if (!challenge.durationType && challenge.timeLimit === 0) dType = 'untilNext';
+        else if (!challenge.durationType && challenge.timeLimit === -1) dType = 'multiChallenge';
 
         setNewChallenge({
             ...challenge,
@@ -225,66 +247,14 @@ const Dashboard = () => {
         setActiveTab('new');
     };
 
-    // Updated Play Function to Read All Fields
-    // Updated Play Function to Read All Fields (Full Descriptive Mode)
-    const handlePlayChallenge = (challenge) => {
-        if (synthRef.current.speaking) {
-            synthRef.current.cancel();
+    const handlePlayChallenge = challenge => {
+        if (challenge.explanation?.type && challenge.explanation.type !== 'text' && !challenge.explanation.url) {
+            showModal('Falta la grabación', 'Graba o sube una explicación para poder escucharla.');
+            return;
         }
-
-        const speakText = (text) => {
-            const utterance = new SpeechSynthesisUtterance(text);
-
-            let config = challenge.voiceConfig;
-            if (typeof config === 'string') config = { name: config, rate: 1.0, pitch: 1.0 };
-            if (!config) config = { name: 'default', rate: 1.0, pitch: 1.0 };
-
-            if (config.name && config.name !== 'default') {
-                const selected = voices.find(v => v.name === config.name);
-                if (selected) utterance.voice = selected;
-            }
-            utterance.rate = config.rate || 1.0;
-            utterance.pitch = config.pitch || 1.0;
-
-            synthRef.current.speak(utterance);
-        };
-
-        const c = challenge;
-        const pConfig = c.playerConfig || { targetType: 'all' };
-
-        let playerConfigDesc = '';
-        if (pConfig.targetType === 'random') {
-            const count = c.participants || 1;
-            playerConfigDesc = count === 1
-                ? `Será elegido 1 jugador al azar.`
-                : `Serán elegidos ${count} jugadores al azar.`;
-        } else if (pConfig.targetType === 'forward') {
-            playerConfigDesc = `El jugador objetivo es el que está ${pConfig.positionOffset || 1} posiciones por delante.`;
-        } else if (pConfig.targetType === 'even') {
-            playerConfigDesc = "Para todos los jugadores en posiciones pares.";
-        } else if (pConfig.targetType === 'odd') {
-            playerConfigDesc = "Para todos los jugadores en posiciones impares.";
-        } else if (pConfig.targetType === 'all') {
-            playerConfigDesc = "Esta prueba es para todos los jugadores.";
-        }
-
-        const fullText = [
-            `Título: ${c.title}.`,
-            `Descripción: ${c.text}.`,
-            playerConfigDesc,
-            pConfig.ageRange !== 'all' && pConfig.ageRange ? `Rango de edad: ${pConfig.ageRange === 'adults' ? 'Solo adultos' : pConfig.ageRange === 'kids' ? 'Solo niños' : 'Adolescentes'}.` : '',
-            // REMOVED Redundant participant count
-            (pConfig.grouping !== 'individual' && pConfig.grouping) ? `Agrupación: ${pConfig.grouping === 'pairs' ? 'Por parejas' : 'Por tríos'}.` : '',
-            `Duración: ${c.durationType === 'untilNext' ? "Hasta la siguiente prueba." :
-                c.durationType === 'multiChallenge' ? `Durante las próximas ${c.durationLimit || 1} pruebas.` :
-                    c.timeLimit === 0 ? "Indefinido." :
-                        `${c.timeLimit} segundos.`
-            }`,
-            c.objects ? `Objetos necesarios: ${c.objects}.` : '',
-            c.punishment ? `Castigo: ${c.punishment}.` : ''
-        ].filter(t => t && t !== '').join(' ');
-
-        speakText(fullText);
+        stopSpeak();
+        document.querySelectorAll('audio,video').forEach(player => player.pause());
+        setPreview(challenge);
     };
 
 
@@ -311,7 +281,7 @@ const Dashboard = () => {
                     }
                 }
             }));
-        } catch (err) {
+        } catch {
             showModal('Error', 'Error subiendo archivo multimedia');
         } finally {
             setUploadingMedia(false);
@@ -335,7 +305,7 @@ const Dashboard = () => {
             setAudioFile(null);
             fetchAudios();
             showModal('Éxito', 'Audio subido correctamente');
-        } catch (err) {
+        } catch {
             showModal('Error', 'Error subiendo audio');
         }
     };
@@ -351,8 +321,8 @@ const Dashboard = () => {
 
     const handleUpdateAudioDuration = async (id, duration) => {
         try {
-            if (duration < 5 || duration > 30) {
-                showModal('Atención', 'La duración debe ser entre 5 y 30 segundos');
+            if (duration < 5 || duration > 20) {
+                showModal('Atención', 'La duración debe ser entre 5 y 20 segundos');
                 return;
             }
             await axios.put(`/api/audio/${id}`, { duration });
@@ -404,7 +374,7 @@ const Dashboard = () => {
         axios.put('/api/family/game', payload).then(() => {
             showModal('Éxito', 'Juego actualizado correctamente');
             setShowFamilyModal(false);
-        }).catch(e => showModal('Error', 'No se pudo actualizar'));
+        }).catch(() => showModal('Error', 'No se pudo actualizar'));
     };
 
     const handleDeleteGame = () => {
@@ -413,7 +383,7 @@ const Dashboard = () => {
                 await axios.delete('/api/family/game');
                 logoutGame();
                 navigate('/');
-            } catch (e) { showModal('Error', 'No se pudo borrar el juego'); }
+            } catch { showModal('Error', 'No se pudo borrar el juego'); }
         });
     };
 
@@ -428,7 +398,7 @@ const Dashboard = () => {
             showModal('Éxito', 'Configuración guardada en la base de datos.');
         } catch (err) {
             console.error(err);
-            showModal('Error', 'No se pudo guardar la configuración.');
+            showModal('Error', err.response?.data?.msg || 'No se pudo guardar la configuración.');
         }
     };
 
@@ -474,49 +444,9 @@ const Dashboard = () => {
         setShowFamilyModal(true);
     };
 
-    // Generate Full Announcement Preview
-    const handleFullPreview = () => {
-        const c = newChallenge;
-
-        let playerConfigDesc = '';
-        if (c.playerConfig.targetType === 'random') {
-            const count = c.participants || 1;
-            playerConfigDesc = count === 1
-                ? `Será elegido 1 jugador al azar.`
-                : `Serán elegidos ${count} jugadores al azar.`;
-        } else if (c.playerConfig.targetType === 'forward') {
-            playerConfigDesc = `El jugador objetivo es el que está ${c.playerConfig.positionOffset || 1} posiciones por delante.`;
-        } else if (c.playerConfig.targetType === 'even') {
-            playerConfigDesc = "Para todos los jugadores en posiciones pares.";
-        } else if (c.playerConfig.targetType === 'odd') {
-            playerConfigDesc = "Para todos los jugadores en posiciones impares.";
-        } else if (c.playerConfig.targetType === 'all') {
-            playerConfigDesc = "Esta prueba es para todos los jugadores.";
-        }
-
-        const fullText = [
-            `Atención. Reto para todos.`,
-            `Título: ${c.title}.`,
-            `Descripción: ${c.text}.`,
-            playerConfigDesc,
-            c.playerConfig.ageRange !== 'all' ? `Rango de edad: ${c.playerConfig.ageRange === 'adults' ? 'Solo adultos' : c.playerConfig.ageRange === 'kids' ? 'Solo niños' : 'Adolescentes'}.` : '',
-            // REMOVED Redundant participant count
-            c.playerConfig.grouping !== 'individual' ? `Agrupación: ${c.playerConfig.grouping === 'pairs' ? 'Por parejas' : 'Por tríos'}.` : '',
-            `Duración: ${c.durationType === 'untilNext' ? "Hasta la siguiente prueba." :
-                c.durationType === 'multiChallenge' ? `Durante las próximas ${c.durationLimit || 1} pruebas.` :
-                    c.durationType === 'dinnerEnd' ? "Hasta el final de la cena." :
-                        c.timeLimit === 0 ? "Indefinido." :
-                            `${c.timeLimit} segundos.`
-            }`,
-            c.objects ? `Objetos necesarios: ${c.objects}.` : '',
-            c.punishment ? `Castigo: ${c.punishment}.` : ''
-        ].filter(t => t && t !== '').join(' ');
-
-        previewSpeak(fullText, c.voiceConfig);
-    };
-
     // TTS Preview (Form Button)
     const previewSpeak = (text, specificConfig) => {
+        if (!synthRef.current) return showModal('Voz no disponible', 'Este navegador no dispone de voz.');
         if (synthRef.current.speaking) {
             synthRef.current.cancel();
         }
@@ -537,7 +467,7 @@ const Dashboard = () => {
     };
 
     const stopSpeak = () => {
-        synthRef.current.cancel();
+        synthRef.current?.cancel();
     };
 
     const handleLogoutUser = (e) => {
@@ -550,6 +480,11 @@ const Dashboard = () => {
 
     return (
         <div className="container" style={{ paddingBottom: '80px' }}>
+            {preview && <Modal isOpen title={preview.title || 'Vista previa'} onClose={() => setPreview(null)}>
+                {(!preview.explanation?.type || preview.explanation.type === 'text') && <p>{preview.text}</p>}
+                <ChallengeNarration challenge={preview} proposer={user.username} />
+                <button type="button" className="btn-secondary w-full" onClick={() => setPreview(null)}>Cerrar</button>
+            </Modal>}
             <Modal
                 isOpen={modal.isOpen}
                 onClose={() => setModal({ ...modal, isOpen: false })}
@@ -631,7 +566,7 @@ const Dashboard = () => {
                             </div>
                         </div>
                         <div style={{ marginBottom: '10px' }}>
-                            <label style={{ fontSize: '0.8rem', color: 'gray' }}>Participantes)</label>
+                                    <label style={{ fontSize: '0.8rem', color: 'gray' }}>Participantes</label>
                             <input className="glass-input" type="number" value={configParticipants} onChange={e => setConfigParticipants(e.target.value)} style={{ textAlign: 'center', width: '100%' }} />
                         </div>
                         <button className="btn-secondary" style={{ width: '100%' }} onClick={handleSaveGameConfig}><FaSave /> Guardar Tiempos y Participantes</button>
@@ -707,7 +642,7 @@ const Dashboard = () => {
                                 )}
 
                                 <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                                    <span style={{ fontSize: '0.8rem' }}>⏱ {c.timeLimit === 0 ? '∞' : c.timeLimit + 's'}</span>
+                                    <span style={{ fontSize: '0.8rem' }}>⏱ {({ untilNext: 'Hasta la siguiente', multiChallenge: c.durationLimit + ' pruebas', dinnerEnd: 'Hasta el final' })[c.durationType] || (c.timeLimit > 0 ? c.timeLimit + ' s' : 'Sin límite')}</span>
 
                                     <div style={{ display: 'flex', gap: '5px', flexWrap: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                                         <button className="btn-secondary" style={{ padding: '6px 10px' }} onClick={() => handlePlayChallenge(c)} title="Reproducir"><FaPlay /></button>
@@ -734,8 +669,6 @@ const Dashboard = () => {
                             <h3 style={{ margin: 0 }}>{editingId ? 'Editar Prueba' : 'Crear Nueva Prueba'}</h3>
                             <div style={{ display: 'flex', gap: '5px' }}>
                                 <button type="button" className="btn-secondary" onClick={() => handlePlayChallenge(newChallenge)} title="Escuchar Completa"><FaPlay /></button>
-                                <button type="button" className="btn-secondary" onClick={() => window.speechSynthesis.pause()} title="Pausar"><FaPause /></button>
-                                <button type="button" className="btn-danger" onClick={() => window.speechSynthesis.cancel()} title="Parar"><FaStop /></button>
                             </div>
                         </div>
 
@@ -809,7 +742,7 @@ const Dashboard = () => {
 
                                         {/* OPTION 1: FIXED TIME */}
                                         <div
-                                            onClick={() => setNewChallenge({ ...newChallenge, durationType: 'fixed' })}
+                                            onClick={() => setNewChallenge({ ...newChallenge, durationType: 'fixed', timeLimit: newChallenge.timeLimit > 0 ? newChallenge.timeLimit : 60 })}
                                             style={{
                                                 display: 'flex', alignItems: 'center', gap: '8px', padding: '10px', borderRadius: '8px',
                                                 background: newChallenge.durationType === 'fixed' ? 'rgba(236, 72, 153, 0.1)' : 'transparent',
@@ -826,7 +759,7 @@ const Dashboard = () => {
                                             <input
                                                 className="glass-input"
                                                 type="number"
-                                                value={newChallenge.timeLimit}
+                                                min="1" value={newChallenge.timeLimit}
                                                 onChange={e => setNewChallenge({ ...newChallenge, timeLimit: parseInt(e.target.value) || 0 })}
                                                 onClick={e => e.stopPropagation()}
                                                 style={{ textAlign: 'center', maxWidth: '70px', padding: '4px', opacity: newChallenge.durationType === 'fixed' ? 1 : 0.4 }}
@@ -1152,7 +1085,7 @@ const Dashboard = () => {
                                         <select
                                             className="glass-input"
                                             value={newChallenge.voiceConfig?.name || 'default'}
-                                            onChange={e => setNewChallenge({ ...newChallenge, voiceConfig: { ...newChallenge.voiceConfig, name: e.target.value } })}
+                                            onChange={e => updateVoice({ name: e.target.value })}
                                             style={{ marginTop: '5px' }}
                                         >
                                             <option value="default">Voz por Defecto (Español)</option>
@@ -1171,7 +1104,7 @@ const Dashboard = () => {
                                             <input
                                                 type="range" min="0.5" max="2.0" step="0.1"
                                                 value={newChallenge.voiceConfig?.rate || 1.0}
-                                                onChange={e => setNewChallenge({ ...newChallenge, voiceConfig: { ...newChallenge.voiceConfig, rate: parseFloat(e.target.value) } })}
+                                                onChange={e => updateVoice({ rate: parseFloat(e.target.value) })}
                                                 style={{ width: '100%', accentColor: 'var(--secondary)', marginTop: '5px' }}
                                             />
                                         </div>
@@ -1183,7 +1116,7 @@ const Dashboard = () => {
                                             <input
                                                 type="range" min="0.5" max="2.0" step="0.1"
                                                 value={newChallenge.voiceConfig?.pitch || 1.0}
-                                                onChange={e => setNewChallenge({ ...newChallenge, voiceConfig: { ...newChallenge.voiceConfig, pitch: parseFloat(e.target.value) } })}
+                                                onChange={e => updateVoice({ pitch: parseFloat(e.target.value) })}
                                                 style={{ width: '100%', accentColor: 'var(--secondary)', marginTop: '5px' }}
                                             />
                                         </div>
@@ -1224,8 +1157,8 @@ const Dashboard = () => {
                             catch { showModal('Error', 'No se pudo subir la melodía familiar.'); }
                         }} style={{ marginBottom: '20px', padding: '15px', background: 'rgba(255,255,255,0.05)' }}>
                             <h3>Melodía predeterminada de la familia</h3>
-                            <p>Se usará para quienes no tengan himno propio.</p>
-                            {defaultAudio && <audio controls src={`/uploads/${defaultAudio.filename}`} />}
+                            <p>Se usará para quienes no tengan himno propio. Máximo 20 segundos.</p>
+                            {defaultAudio && <audio controls onTimeUpdate={limitHymn} src={`/uploads/${defaultAudio.filename}`} />}
                             <input type="file" accept="audio/*" onChange={e => setDefaultAudioFile(e.target.files[0])} />
                             <button type="submit" className="btn-primary" disabled={!defaultAudioFile}>Subir melodía familiar</button>
                         </form>}
@@ -1239,26 +1172,26 @@ const Dashboard = () => {
 
                             <button type="submit" className="btn-primary" disabled={!audioFile} style={{ flex: '1 0 100px' }}>Subir Himno</button>
                             <div style={{ width: '100%', textAlign: 'center' }}>
-                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Límite: 10MB</span>
+                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Máximo 10 MB y 20 s de reproducción</span>
                             </div>
                         </form>
                         <div className="grid-auto">
                             {audios.map(a => (
                                 <div key={a._id} className="glass-panel" style={{ padding: '15px', background: 'rgba(255,255,255,0.05)' }}>
                                     <p style={{ marginBottom: '5px', wordBreak: 'break-all', fontWeight: 'bold' }}>{a.originalName}</p>
-                                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '10px' }}>Duración por defecto: {a.duration || 30}s</p>
+                                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '10px' }}>Duración por defecto: {Math.min(20, a.duration || 20)}s</p>
 
                                     {(a.uploaderId === user.id) && (
                                         <div style={{ marginBottom: '10px', display: 'flex', gap: '8px', alignItems: 'center' }}>
                                             <input
-                                                type="range" min="5" max="30"
+                                                type="range" min="5" max="20"
                                                 step="1"
                                                 style={{ width: '100px', accentColor: 'var(--secondary)' }}
-                                                defaultValue={a.duration || 30}
+                                                defaultValue={Math.min(20, a.duration || 20)}
                                                 id={`dur-${a._id}`}
                                                 onInput={(e) => document.getElementById(`val-${a._id}`).innerText = e.target.value + 's'}
                                             />
-                                            <span id={`val-${a._id}`} style={{ fontSize: '0.8rem', width: '30px', textAlign: 'center' }}>{a.duration || 30}s</span>
+                                            <span id={`val-${a._id}`} style={{ fontSize: '0.8rem', width: '30px', textAlign: 'center' }}>{Math.min(20, a.duration || 20)}s</span>
                                             <button
                                                 className="btn-secondary"
                                                 style={{ padding: '2px 8px', fontSize: '0.8rem' }}
@@ -1272,7 +1205,7 @@ const Dashboard = () => {
                                         </div>
                                     )}
 
-                                    <audio controls style={{ width: '100%' }}>
+                                    <audio controls onTimeUpdate={limitHymn} style={{ width: '100%' }}>
                                         <source src={`/uploads/${a.filename}`} type="audio/mpeg" />
                                     </audio>
                                     <div style={{ marginTop: '10px', textAlign: 'right' }}>

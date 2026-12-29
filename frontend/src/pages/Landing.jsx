@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { FaPlay, FaGamepad, FaEye, FaEyeSlash, FaQuestionCircle, FaUserShield, FaMusic, FaListUl, FaUsers } from 'react-icons/fa';
 import Modal from '../components/Modal';
+import InstallApp from '../components/InstallApp';
 
 const Landing = () => {
     const [isLogin, setIsLogin] = useState(true);
@@ -127,7 +128,7 @@ const Landing = () => {
                     <FaQuestionCircle />
                 </button>
 
-                <h1 style={{ marginBottom: '1.5rem', fontSize: '2rem', background: 'linear-gradient(to right, #ec4899, #8b5cf6)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', lineHeight: '1.2' }}>
+                <h1 style={{ marginBottom: '1.5rem', paddingRight: '2rem', fontSize: '2rem', background: 'linear-gradient(to right, #ec4899, #8b5cf6)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', lineHeight: '1.2' }}>
                     Cena de Nochevieja GAME
                 </h1>
 
@@ -234,6 +235,7 @@ const Landing = () => {
                         {isLogin ? <><FaPlay /> Entrar</> : <><FaGamepad /> Crear</>}
                     </button>
                 </form>
+                <InstallApp />
             </div>
             {isLogin && <button
                 type="button"

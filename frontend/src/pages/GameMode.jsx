@@ -2,70 +2,23 @@ import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { FaPlay, FaPause, FaStop, FaForward, FaClock, FaMusic, FaRedo, FaUser, FaList, FaImage, FaVideo } from 'react-icons/fa';
-import { QRCodeSVG } from 'qrcode.react';
+import { FaPlay, FaStop, FaForward, FaClock, FaMusic, FaRedo, FaUser, FaList, FaImage, FaVideo } from 'react-icons/fa';
+import ChallengeNarration from '../components/ChallengeNarration';
+import RoundBoard from '../components/RoundBoard';
+import useGameRounds from '../useGameRounds';
+import usePlaySettings from '../usePlaySettings';
+import useTv, { usePresentation } from '../useTv';
+import TvControl from '../components/TvControl';
+import { tickSound } from '../timerSound';
 
 const GameMode = () => {
     const { user, game } = useAuth();
     const navigate = useNavigate();
 
-    // Config States (Initialized from localStorage or Game Config)
-    const [minTime, setMinTime] = useState(() => {
-        const storedMin = parseInt(localStorage.getItem('gameSessionMinTime'));
-        if (!isNaN(storedMin)) return storedMin;
-        return game?.config?.minTime || 60;
-    });
-
-    const [maxTime, setMaxTime] = useState(() => {
-        const storedMax = parseInt(localStorage.getItem('gameSessionMaxTime'));
-        if (!isNaN(storedMax)) return storedMax;
-        return game?.config?.maxTime || 300;
-    });
-
-    const [isManualMode, setIsManualMode] = useState(false);
-    const isFamilyAdmin = user?.role === 'family_admin' || user?.role === 'admin';
-
-    // Validate session config against Game DB Config on load/update
-    useEffect(() => {
-        if (game?.config) {
-            let currentMin = minTime;
-            let currentMax = maxTime;
-            let changed = false;
-
-            // Enforce Lower Bound
-            if (currentMin < game.config.minTime) {
-                currentMin = game.config.minTime;
-                changed = true;
-            }
-            // Enforce Upper Bound
-            if (currentMax > game.config.maxTime) {
-                currentMax = game.config.maxTime;
-                changed = true;
-            }
-            // Ensure Min <= Max
-            if (currentMin > currentMax) {
-                currentMin = currentMax; // or adjust max
-                changed = true;
-            }
-
-            if (changed) {
-                setMinTime(currentMin);
-                setMaxTime(currentMax);
-                localStorage.setItem('gameSessionMinTime', currentMin);
-                localStorage.setItem('gameSessionMaxTime', currentMax);
-            }
-
-            setNumWinners(game.config.defaultParticipants);
-        }
-    }, [game]); // Removed minTime/maxTime from deps to avoid loop. only check when game.config loads
-
-    // Ensure non-admins are always in Auto mode
-    useEffect(() => {
-        if (!isFamilyAdmin && isManualMode) {
-            setIsManualMode(false);
-        }
-    }, [isFamilyAdmin, isManualMode]);
-
+    const isFamilyAdmin = user?.role === 'family_admin';
+    const settings = usePlaySettings();
+    const board = useGameRounds();
+    const { active: activeChallenges, scores } = board;
     // Flow State: 'IDLE', 'COUNTDOWN', 'MANUAL_SELECTION', 'VICTIM_MUSIC', 'ANNOUNCING', 'READY_TO_PLAY', 'PLAYING_CHALLENGE', 'FINISHED'
     const [status, setStatus] = useState('IDLE');
 
@@ -77,80 +30,87 @@ const GameMode = () => {
 
     // Data States
     const [currentData, setCurrentData] = useState(null); // { challenge, victim, music }
-    const [activeChallenges, setActiveChallenges] = useState([]);
-    const [screenUrl, setScreenUrl] = useState('');
-    const [screenError, setScreenError] = useState('');
-    const [scores, setScores] = useState([]);
-    const [loserIds, setLoserIds] = useState([]);
+    const tv = useTv(isFamilyAdmin, game?.id);
+    const [replay, setReplay] = useState(0);
+    const [paused, setPaused] = useState(false);
+    const [description, setDescription] = useState(false);
+    const [localReading, setLocalReading] = useState(false);
     const [roundId, setRoundId] = useState('');
-    const [resultSaved, setResultSaved] = useState(false);
-    const [resultError, setResultError] = useState('');
-    const [savingResult, setSavingResult] = useState(false);
-    const screenQueue = useRef(Promise.resolve());
+    const [flowError, setFlowError] = useState('');
+    const [deadline, setDeadline] = useState(0);
     const [countdown, setCountdown] = useState(0);
-    const [timerId, setTimerId] = useState(null);
-    const [musicTimer, setMusicTimer] = useState(15);
-
-    // Audio State
-    const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-    // Track if paused? Not strictly needed if we just use playing state, but for UI play/pause buttons implies TTS pause.
-    // window.speechSynthesis.paused is available.
-
-    // Refs
-    const musicRef = useRef(null); // For victim music
-    const sfxRef = useRef(null); // For challenge specific SFX
+    const [musicTimer, setMusicTimer] = useState(0);
+    const audioContext = useRef(null);
+    const cycle = useRef(0);
     const wakeLockRef = useRef(null);
-    const announceTimeoutRef = useRef(null); // New ref to handle the 1s delay timeout
     const timerRef = useRef(null);
     const isFetchingRef = useRef(false);
 
     // Random Generator State
     const [usedRandomNumbers, setUsedRandomNumbers] = useState([]);
     const [generatedNumbers, setGeneratedNumbers] = useState([]);
-    const [randomMax, setRandomMax] = useState(game?.config?.defaultParticipants || 10);
+    const randomMax = Math.max(1, game?.config?.defaultParticipants || manualUsers.length || 10);
     const [pendingRandomData, setPendingRandomData] = useState(null);
     const [challengeTab, setChallengeTab] = useState('info'); // 'info' | 'media'
     const [numWinners, setNumWinners] = useState(game?.config?.defaultParticipants || 1); // Allow Admin to override participants count. Read from global config.
 
+    const challenge = currentData?.challenge;
+    const reveal = ['ANNOUNCING', 'READY_TO_PLAY', 'PLAYING_CHALLENGE', 'FINISHED'].includes(status);
+    const presenting = status === 'ANNOUNCING' || status === 'READY_TO_PLAY';
+    const screenStatus = status === 'FINISHED' && activeChallenges.some(r => r.roundId === roundId) ? 'ACTIVE' : status;
+    const last = board.results[board.results.length - 1];
+    const playId = [roundId, screenStatus, replay, tv.remote ? 'tv' : 'mobile', generatedNumbers.join('-')].join(':');
+    const music = status === 'VICTIM_MUSIC' ? '/uploads/' + encodeURIComponent(currentData.music.filename) : '';
+    const effect = ['PLAYING_CHALLENGE', 'ACTIVE'].includes(screenStatus)
+        ? (challenge.soundId?.filename ? '/uploads/' + encodeURIComponent(challenge.soundId.filename) : challenge.multimedia?.audio?.url) : '';
+    const failed = usePresentation(tv.linked, {
+        status: screenStatus, playId, tvSound: tv.remote, paused, description, music, effect,
+        deadline: ['VICTIM_MUSIC', 'COUNTDOWN', 'PLAYING_CHALLENGE'].includes(status) ? deadline : 0,
+        proposer: currentData?.victim?.username || '',
+        title: reveal ? challenge.title : '',
+        text: reveal && (!challenge.explanation?.type || challenge.explanation.type === 'text') ? challenge.text : '',
+        punishment: reveal ? challenge.punishment : '',
+        challenge: reveal ? {
+            title: challenge.title, text: challenge.text, playerConfig: challenge.playerConfig,
+            participants: challenge.participants, timeLimit: challenge.timeLimit, durationType: challenge.durationType,
+            durationLimit: challenge.durationLimit, objects: challenge.objects, rules: challenge.rules,
+            voiceConfig: challenge.voiceConfig, explanation: challenge.explanation, punishment: challenge.punishment
+        } : undefined,
+        media: presenting && challengeTab === 'media' ? {
+            image: challenge.multimedia?.image?.url,
+            video: challenge.multimedia?.video?.isYoutube ? undefined : challenge.multimedia?.video?.url,
+            youtube: challenge.multimedia?.video?.isYoutube ? getYoutubeId(challenge.multimedia.video.url) : undefined
+        } : undefined,
+        activeChallenges: activeChallenges.map(r => ({ title: r.challengeTitle, remaining: r.remaining, endsAt: r.endsAt })),
+        pending: board.rounds.filter(r => r.finished).length,
+        lastResult: last && { title: last.challengeTitle, losers: last.losers.map(l => l.username) },
+        generatedNumbers: reveal ? generatedNumbers : [], scores: scores.map(({ username, losses }) => ({ username, losses }))
+    });
+
     useEffect(() => {
-        if (!isFamilyAdmin) return;
-        const reveal = ['ANNOUNCING', 'READY_TO_PLAY', 'PLAYING_CHALLENGE', 'FINISHED'].includes(status);
-        const state = {
-            status, countdown, proposer: currentData?.victim?.username || '',
-            title: reveal ? currentData?.challenge?.title || '' : '',
-            text: reveal && (!currentData?.challenge?.explanation?.type || currentData.challenge.explanation.type === 'text') ? currentData?.challenge?.text || '' : '',
-            punishment: reveal ? currentData?.challenge?.punishment || '' : '',
-            activeChallenges, generatedNumbers: reveal ? generatedNumbers : [], scores
+        if (tv.remote) setLocalReading(false);
+        else if (status === 'ANNOUNCING') setLocalReading(true);
+    }, [status, tv.remote]);
+
+    const feedback = tv.remote && tv.feedback?.playId === playId ? tv.feedback.status : '';
+    useEffect(() => {
+        if (feedback !== 'ended') return;
+        if (status === 'VICTIM_MUSIC') announceChallenge(currentData);
+        if (status === 'ANNOUNCING') setStatus('READY_TO_PLAY');
+    }, [feedback, status, currentData]);
+
+    useEffect(() => {
+        if (tv.remote || !(music || effect)) return;
+        const audio = new Audio(music || effect);
+        if (music) audio.onended = audio.onerror = () => announceChallenge(currentData);
+        audio.play().catch(() => audio.onerror?.());
+        return () => {
+            audio.onended = audio.onerror = null;
+            audio.pause();
         };
-        screenQueue.current = screenQueue.current.catch(() => {}).then(() => axios.put('/api/game/screen', state)).catch(() => {});
-    }, [status, countdown, currentData, activeChallenges, generatedNumbers, scores, isFamilyAdmin]);
+    }, [music, effect, tv.remote, currentData]);
 
-    const fetchResults = async () => {
-        try { const response = await axios.get('/api/game/results'); setScores(response.data.scores); }
-        catch { setResultError('No se pudo cargar el marcador.'); }
-    };
-
-    const saveResult = async () => {
-        if (savingResult) return;
-        setSavingResult(true);
-        try {
-            await axios.post('/api/game/results', { roundId, challengeId: currentData.challenge._id, loserIds });
-            setResultSaved(true);
-            setResultError('');
-            await fetchResults();
-        } catch (err) { setResultError(err.response?.data?.msg || 'No se pudo guardar el resultado.'); }
-        finally { setSavingResult(false); }
-    };
-
-    const createScreenLink = async () => {
-        try {
-            const response = await axios.post('/api/game/screen/link');
-            setScreenUrl(`${window.location.origin}/tv#${response.data.token}`);
-            setScreenError('');
-        } catch { setScreenError('No se pudo crear el enlace de TV.'); }
-    };
-
-    const getYoutubeId = (url) => {
+    function getYoutubeId(url) {
         if (!url) return null;
         const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
         const match = url.match(regExp);
@@ -159,11 +119,13 @@ const GameMode = () => {
 
 
     useEffect(() => {
-        // Wake Lock
+        let disposed = false;
         const requestWakeLock = async () => {
             try {
                 if ('wakeLock' in navigator) {
-                    wakeLockRef.current = await navigator.wakeLock.request('screen');
+                    const lock = await navigator.wakeLock.request('screen');
+                    if (disposed) lock.release();
+                    else wakeLockRef.current = lock;
                 }
             } catch (err) { console.error('Wake Lock error:', err); }
         };
@@ -171,16 +133,20 @@ const GameMode = () => {
 
         if (isFamilyAdmin) fetchManualUsers();
         fetchUsedRandomNumbers();
-        fetchResults();
-
 
         return () => {
             if (wakeLockRef.current) wakeLockRef.current.release();
-            shouldPlayRef.current = false;
+            disposed = true;
+            invalidateCycle();
             stopAllAudio();
-            if (timerRef.current) clearInterval(timerRef.current);
+            audioContext.current?.close();
+            audioContext.current = null;
         };
-    }, []);
+    }, [isFamilyAdmin]);
+
+    function invalidateCycle() {
+        cycle.current++;
+    }
 
     const fetchManualUsers = async () => {
         try {
@@ -196,159 +162,82 @@ const GameMode = () => {
         } catch (err) { console.error(err); }
     };
 
-    const saveConfig = (min, max) => {
-        let cleanMin = parseInt(min);
-        if (cleanMin < 0) cleanMin = 0;
-        setMinTime(cleanMin);
-        let cleanMax = parseInt(max);
-        setMaxTime(cleanMax);
-        localStorage.setItem('gameSessionMinTime', cleanMin);
-        localStorage.setItem('gameSessionMaxTime', cleanMax);
-    };
+    function stopAllAudio() {
+        clearInterval(timerRef.current);
+        window.speechSynthesis?.cancel();
+    }
 
-    const validateAndSaveConfig = () => {
-        const globalMin = game?.config?.minTime || 60;
-        const globalMax = game?.config?.maxTime || 300;
+    function enableSound() {
+        const Context = window.AudioContext || window.webkitAudioContext;
+        if (!Context) return;
+        try {
+            audioContext.current ??= new Context();
+            if (audioContext.current.state === 'suspended') audioContext.current.resume().catch(() => {});
+        } catch { setFlowError('No se pudo activar el sonido del temporizador.'); }
+    }
 
-        let finalMin = parseInt(minTime);
-        if (isNaN(finalMin) || finalMin < globalMin) finalMin = globalMin;
 
-        let finalMax = parseInt(maxTime);
-        if (isNaN(finalMax) || finalMax > globalMax) finalMax = globalMax;
-        if (finalMax < finalMin) finalMax = finalMin;
+    // Use a deadline so a background tab never replays missed ticks in a burst.
+    function runTimer(seconds, display, done, sound = true) {
+        clearInterval(timerRef.current);
+        const deadline = Date.now() + seconds * 1000;
+        setDeadline(deadline);
+        let last;
+        const tick = () => {
+            const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+            if (left === last) return;
+            last = left;
+            display(left);
+            if (left === 0) {
+                clearInterval(timerRef.current);
+                done();
+            } else if (sound && left <= 5 && !tv.soundOnTv.current) tickSound(audioContext.current, left);
+        };
+        timerRef.current = setInterval(tick, 100);
+        tick();
+    }
 
-        setMinTime(finalMin);
-        setMaxTime(finalMax);
-        localStorage.setItem('gameSessionMinTime', finalMin);
-        localStorage.setItem('gameSessionMaxTime', finalMax);
-
-        return { min: finalMin, max: finalMax };
-    };
-
-    const stopAllAudio = () => {
-        setIsPlayingAudio(false);
-        if (musicRef.current) { musicRef.current.pause(); musicRef.current = null; }
-        if (sfxRef.current) { sfxRef.current.pause(); sfxRef.current = null; }
-        window.speechSynthesis.cancel();
-        if (announceTimeoutRef.current) {
-            clearTimeout(announceTimeoutRef.current);
-            announceTimeoutRef.current = null;
-        }
-    };
-
-    const handleStopAudio = () => {
+    function startNextGameCycle() {
+        if (!settings.ok) return;
+        enableSound();
         stopAllAudio();
-    };
-
-    const speak = (text, voiceConfig, callback) => {
-        if ('speechSynthesis' in window) {
-            window.speechSynthesis.cancel(); // Always cancel previous
-
-            const utterance = new SpeechSynthesisUtterance(text);
-
-            // Handle voiceConfig as object or string
-            let voiceName = 'default';
-            let rate = 1.0;
-            let pitch = 1.0;
-
-            if (voiceConfig && typeof voiceConfig === 'object') {
-                voiceName = voiceConfig.name || 'default';
-                rate = voiceConfig.rate || 1.0;
-                pitch = voiceConfig.pitch || 1.0;
-            } else if (typeof voiceConfig === 'string') {
-                voiceName = voiceConfig;
-            }
-
-            if (voiceName && voiceName !== 'default') {
-                const voices = window.speechSynthesis.getVoices();
-                const selected = voices.find(v => v.name === voiceName);
-                if (selected) utterance.voice = selected;
-            }
-
-            utterance.rate = rate;
-            utterance.pitch = pitch;
-
-            utterance.onend = () => {
-                if (callback) callback();
-            };
-
-            utterance.onerror = (e) => {
-                console.error("TTS Error", e);
-                // Continue anyway
-                if (callback) callback();
-            };
-
-            window.speechSynthesis.speak(utterance);
-        } else if (callback) {
-            callback();
-        }
-    };
-
-    // 1. Start Countdown to Next Challenge
-    const startNextGameCycle = () => {
-        stopAllAudio();
-
-        // Clear existing interval to prevent race conditions
-        if (timerRef.current) clearInterval(timerRef.current);
-        if (timerId) clearInterval(timerId); // Fallback for state
-
-        const config = validateAndSaveConfig();
-
+        cycle.current++;
+        setFlowError('');
         setStatus('COUNTDOWN');
+        setCurrentData(null);
+        setPendingRandomData(null);
+        setGeneratedNumbers([]);
+        const min = Number(settings.minTime);
+        const max = Number(settings.maxTime);
+        runTimer(Math.floor(Math.random() * (max - min + 1)) + min, setCountdown, () => {
+            if (settings.manualMode) {
+                setStatus('MANUAL_SELECTION');
+                setSelectedManualUser(null);
+                setSelectedManualChallengeId('');
+                setManualChallenges([]);
+            } else loadChallenge('/api/game/random');
+        });
+    }
 
-        const time = Math.floor(Math.random() * (config.max - config.min + 1) + config.min);
-        setCountdown(time);
-
-        const id = setInterval(() => {
-            setCountdown(prev => {
-                if (prev <= 1) {
-                    clearInterval(id);
-                    if (isManualMode) {
-                        setStatus('MANUAL_SELECTION');
-                        setSelectedManualUser(null);
-                        setSelectedManualChallengeId('');
-                        setManualChallenges([]);
-                    } else {
-                        fetchAndStartChallenge();
-                    }
-                    return 0;
-                }
-                return prev - 1;
-            });
-        }, 1000);
-
-        timerRef.current = id;
-        setTimerId(id);
-    };
-
-    // 2a. Automatic Fetch
-    const fetchAndStartChallenge = async () => {
+    async function loadChallenge(url) {
         if (isFetchingRef.current) return;
+        const current = cycle.current;
         isFetchingRef.current = true;
         try {
-            const res = await axios.get('/api/game/random');
-            startChallengeFlow(res.data);
-        } catch (err) {
-            console.error("Fetch error full:", err);
-            if (err.response && err.response.data) {
-                console.error("Server Error Data:", err.response.data);
-            }
-            speak("Error obteniendo prueba. Reintentando.", null, startNextGameCycle);
+            const { data } = await axios.get(url);
+            if (current === cycle.current) startChallengeFlow(data);
+        } catch {
+            if (current !== cycle.current) return;
+            setFlowError('No se pudo obtener la prueba. Comprueba que hay pruebas disponibles y vuelve a intentarlo.');
+            setStatus('IDLE');
         } finally {
             isFetchingRef.current = false;
         }
-    };
+    }
 
-    // 2b. Manual Selection Finish
-    const confirmManualSelection = async () => {
-        if (!selectedManualChallengeId) return;
-        try {
-            const res = await axios.get(`/api/game/data/${selectedManualChallengeId}`);
-            startChallengeFlow(res.data);
-        } catch (err) {
-            console.error(err);
-        }
-    };
+    function confirmManualSelection() {
+        if (selectedManualChallengeId) loadChallenge('/api/game/data/' + selectedManualChallengeId);
+    }
 
     const fetchUsedRandomNumbers = async () => {
         try {
@@ -357,8 +246,8 @@ const GameMode = () => {
         } catch (err) { console.error(err); }
     };
 
-    const generateRandomNumbers = () => {
-        const needed = numWinners || 1;
+    const generateRandomNumbers = (count = numWinners) => {
+        const needed = count || 1;
         const max = randomMax;
 
         // Calculate available in [1..max]
@@ -388,235 +277,39 @@ const GameMode = () => {
         setPendingRandomData({ numbers: picked, resetRangeMax });
     };
 
-    // Common Flow Start
-    const startChallengeFlow = (data) => {
+    function startChallengeFlow(data) {
         stopAllAudio();
+        setPaused(false);
+        setDescription(false);
         setCurrentData(data);
-        setRoundId(`${Date.now()}-${Math.random().toString(36).slice(2)}`);
-        setLoserIds([]);
-        setResultSaved(false);
-        setResultError('');
+        setRoundId(window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        setChallengeTab('info');
+        setNumWinners(data.challenge.participants || 1);
+        setFlowError('');
+        if (!data.music?.filename) {
+            announceChallenge(data);
+            return;
+        }
 
-        // Play Music
+        const duration = Math.min(20, Math.max(1, Number(data.music.duration) || 20));
         setStatus('VICTIM_MUSIC');
-        // Reset Random State
-        setGeneratedNumbers([]);
-        setPendingRandomData(null);
-        setRandomMax(game?.config?.defaultParticipants || (manualUsers.length > 0 ? manualUsers.length : 10));
+        runTimer(duration, setMusicTimer, () => announceChallenge(data), false);
+    }
 
-        // Max 30s for hymn, or use defined duration from user profile
-        let durationRaw = 30;
-        if (data.music && data.music.duration) {
-            durationRaw = parseInt(data.music.duration);
-        }
-        const duration = Math.min(isNaN(durationRaw) ? 30 : durationRaw, 30);
-
-        console.log(`Playing hymn for ${duration} seconds (Source: ${data.music ? 'Profile' : 'Default'})`);
-
-        setMusicTimer(duration);
-        setIsPlayingAudio(true);
-
-        if (data.music && data.music.filename) {
-            console.log("Playing Audio File:", data.music.filename);
-            if (musicRef.current) musicRef.current.pause();
-            musicRef.current = new Audio(`/uploads/${data.music.filename}`);
-            musicRef.current.play().catch(e => console.log("Audio play error", e));
-        }
-
-        // Initialize Num Winners
-        setNumWinners(data.challenge?.participants || 1);
-
-        // Countdown 15s for music
-        const musId = setInterval(() => {
-            setMusicTimer(prev => {
-                if (prev <= 1) {
-                    clearInterval(musId);
-                    // Timer finished, proceed to announce
-                    announceChallenge(data);
-                    return 0;
-                }
-                return prev - 1;
-            });
-        }, 1000);
-        timerRef.current = musId;
-        setTimerId(musId);
-    };
-
-    // 3. Announce Challenge (TTS)
-    const announceChallenge = (data) => {
-        if (timerRef.current) clearInterval(timerRef.current);
-        setStatus('ANNOUNCING');
-
-        // Stop music properly
-        if (musicRef.current) {
-            musicRef.current.pause();
-            musicRef.current = null;
-        }
-
-        // Set playing true immediately to disable Replay button during pause
-        setIsPlayingAudio(true);
-
-        // Pause before speaking (1 second)
-        announceTimeoutRef.current = setTimeout(() => {
-            const challenge = data.challenge;
-            const victim = data.victim;
-
-            // --- AUTO GENERATE RANDOM NUMBERS ---
-            let randomNumbersText = '';
-            if (challenge.playerConfig.targetType === 'random') {
-                const needed = challenge.participants || 1;
-                const max = randomMax; // Use current randomMax state
-
-                const allInMax = Array.from({ length: max }, (_, i) => i + 1);
-                let available = allInMax.filter(n => !usedRandomNumbers.includes(n));
-                let resetRangeMax = null;
-
-                if (available.length < needed) {
-                    available = allInMax;
-                    resetRangeMax = max;
-                }
-
-                const picked = [];
-                let currentPool = [...available];
-                for (let i = 0; i < needed; i++) {
-                    if (currentPool.length === 0) break;
-                    const idx = Math.floor(Math.random() * currentPool.length);
-                    picked.push(currentPool[idx]);
-                    currentPool.splice(idx, 1);
-                }
-
-                // Update State so they appear on screen instantly
-                setGeneratedNumbers(picked);
-                setPendingRandomData({ numbers: picked, resetRangeMax });
-
-                randomNumbersText = `Los números seleccionados son: ${picked.join(', ')}. Repito: ${picked.join(', ')}.`;
-            }
-            // ------------------------------------
-
-            if (challenge.explanation?.type !== 'text' && challenge.explanation?.url) {
-                setIsPlayingAudio(false);
-                setStatus('READY_TO_PLAY');
-                return;
-            }
-
-            // Generate detailed description of player config
-            let playerConfigDesc = '';
-            if (challenge.playerConfig.targetType === 'random') {
-                const count = challenge.participants || 1;
-                playerConfigDesc = count === 1
-                    ? `Será elegido 1 jugador al azar.`
-                    : `Serán elegidos ${count} jugadores al azar.`;
-            } else if (challenge.playerConfig.targetType === 'forward') {
-                playerConfigDesc = `El jugador objetivo es el que está ${challenge.playerConfig.positionOffset || 1} posiciones por delante de ti.`;
-            } else if (challenge.playerConfig.targetType === 'even') {
-                playerConfigDesc = "Para todos los jugadores en posiciones pares.";
-            } else if (challenge.playerConfig.targetType === 'odd') {
-                playerConfigDesc = "Para todos los jugadores en posiciones impares.";
-            } else if (challenge.playerConfig.targetType === 'all') {
-                playerConfigDesc = "Esta prueba es para todos los jugadores.";
-            }
-
-            const texts = [
-                `Atención. Reto para todos, propuesto por ${victim.username}.`,
-                `Título de la prueba: ${challenge.title}.`,
-                `Descripción: ${challenge.text}.`,
-                playerConfigDesc,
-                randomNumbersText, // Inserted here
-                challenge.playerConfig.ageRange !== 'all' ? `Rango de edad: ${challenge.playerConfig.ageRange === 'adults' ? 'Solo adultos' : challenge.playerConfig.ageRange === 'kids' ? 'Solo niños' : 'Adolescentes'}.` : '',
-                // REMOVED Redundant participant count
-                challenge.playerConfig.grouping !== 'individual' ? `Agrupación: ${challenge.playerConfig.grouping === 'pairs' ? 'Por parejas' : 'Por tríos'}.` : '',
-                `Duración: ${challenge.durationType === 'untilNext' ? "Hasta la siguiente prueba." :
-                    challenge.durationType === 'multiChallenge' ? `Durante las próximas ${challenge.durationLimit || 1} pruebas.` :
-                    challenge.durationType === 'dinnerEnd' ? 'Hasta el final de la cena.' :
-                        challenge.timeLimit === 0 ? "Indefinido." :
-                            `${challenge.timeLimit} segundos.`
-                }`,
-                challenge.objects ? `Objetos necesarios: ${challenge.objects}.` : '',
-                challenge.punishment ? `Atención al castigo: ${challenge.punishment}.` : '',
-                "¿Estáis listos? Pues a jugar."
-            ].filter(t => t !== '');
-
-            let index = 0;
-
-            const speakNext = () => {
-                // IMPORTANT: Check isPlayingAudio via state setter callback logic or ref? 
-                // Since this closure captures initial state, we need to trust that if we called stopAllAudio, 
-                // the speech synthesis was cancelled. 
-                // But we need to know if we should CONTINUE the loop.
-                // We can't easily access the fresh 'isPlayingAudio' state inside this closure.
-                // However, 'window.speechSynthesis.speaking' helps, but stopping is the key.
-                // If we stopped, 'stopAllAudio' cancelled window.speechSynthesis.
-                // So the 'onend' of the previous utterance would fire? Yes.
-                // But if we explicitly cancelled, we don't want to continue.
-
-                // Let's use a mutable ref for the loop control or just check cancellation.
-                // Better: if status changed from ANNOUNCING, stop.
-                // But status stays ANNOUNCING.
-
-                // We will rely on checking 'window.speechSynthesis' actually speaking? No.
-                // Let's check a ref wrapper around isPlayingAudio if we really need to break.
-                // For now, simpler: we check if the component is still mounted and playing intended.
-
-                if (index < texts.length) {
-                    const text = texts[index];
-                    index++;
-
-                    // Proceed
-                    speak(text, challenge.voiceConfig, () => {
-                        // Determine if we should continue
-                        // We use a small timeout for natural pause between sentences
-                        announceTimeoutRef.current = setTimeout(() => {
-                            // Check if audio was stopped by user (we can check if playing state is still true in a Ref? Or just check if valid)
-                            // A simple hack: check if 'status' is still 'ANNOUNCING'. If user clicked 'Stop', status is ANNOUNCING but audio stopped? 
-                            // No, handleStopAudio calls stopAllAudio which sets isPlayingAudio false. 
-                            // We need access to that fresh state.
-                            // We can use the setState functional update to check? No.
-
-                            // Let's just trust that if we cancelled, the loop effectively breaks because we control the chain.
-                            // But onend fires even on cancel? 
-                            // Verify: cancel() fires the error-event or end-event? usually end-event behaves weirdly on cancel.
-                            // We'll proceed. The key is if 'stopAllAudio' was called, we want to ABORT.
-                            // For this we can use a ref 'shouldPlayRef'.
-                            if (shouldPlayRef.current) {
-                                speakNext();
-                            }
-                        }, 500);
-                    });
-                } else {
-                    setIsPlayingAudio(false);
-                    setStatus('READY_TO_PLAY');
-                }
-            };
-
-            // Start loop
-            shouldPlayRef.current = true;
-            speakNext();
-
-        }, 1000); // 1s pause
-    };
-
-    const shouldPlayRef = useRef(false);
-
-    // Override stopAllAudio to update ref
-    const superStopAllAudio = () => {
-        shouldPlayRef.current = false;
+    function announceChallenge(data) {
         stopAllAudio();
-    };
+        if (data.challenge.playerConfig?.targetType === 'random') generateRandomNumbers(data.challenge.participants || 1);
+        setStatus('ANNOUNCING');
+    }
 
-    const repeatInstructions = () => {
-        if (currentData) {
-            announceChallenge(currentData);
-        }
-    };
-
-    const pauseInstructions = () => window.speechSynthesis.pause();
-    const resumeInstructions = () => window.speechSynthesis.resume();
-
-    // 4. Play
-    const startChallenge = async () => {
-        superStopAllAudio(); // Stop audio on play
-
-        // Commit Random Numbers if generated
+    async function startChallenge() {
+        const current = cycle.current;
+        enableSound();
+        const challenge = currentData.challenge;
+        const round = await board.start(roundId, challenge._id);
+        if (!round || current !== cycle.current) return;
+        const receivedAt = Date.now();
+        stopAllAudio();
         if (pendingRandomData) {
             try {
                 await axios.post('/api/game/record-random-numbers', pendingRandomData);
@@ -632,72 +325,40 @@ const GameMode = () => {
             } catch (err) { console.error("Error saving randoms", err); }
         }
 
-        const challenge = currentData.challenge;
-
-        setActiveChallenges(previous => {
-            const remaining = previous
-                .map(item => item.remaining === null ? item : { ...item, remaining: item.remaining - 1 })
-                .filter(item => item.remaining === null || item.remaining > 0);
-            if (challenge.durationType === 'untilNext' || challenge.durationType === 'multiChallenge' || challenge.durationType === 'dinnerEnd') {
-                remaining.push({
-                    id: `${challenge._id}-${Date.now()}`,
-                    title: challenge.title,
-                    remaining: challenge.durationType === 'dinnerEnd' ? null : challenge.durationType === 'untilNext' ? 1 : Math.max(1, Number(challenge.durationLimit) || 1)
-                });
-            }
-            return remaining;
-        });
-
-        if (challenge.soundId && challenge.soundId.filename) {
-            sfxRef.current = new Audio(`/uploads/${challenge.soundId.filename}`);
-            sfxRef.current.play().catch(e => console.log(e));
-        } else if (challenge.multimedia && challenge.multimedia.audio && challenge.multimedia.audio.filename) {
-            // Auto-play attached audio if no specific SFX is set
-            sfxRef.current = new Audio(challenge.multimedia.audio.url);
-            sfxRef.current.play().catch(e => console.log("Multimedia Audio Play Error", e));
-        }
-
-        if ((challenge.durationType === 'fixed' || !challenge.durationType) && challenge.timeLimit > 0) {
+        if (current !== cycle.current) return;
+        if (round.endsAt) {
             setStatus('PLAYING_CHALLENGE');
-            setCountdown(challenge.timeLimit);
-            const id = setInterval(() => {
-                setCountdown(prev => {
-                    if (prev <= 1) {
-                        clearInterval(id);
-                        finishChallenge();
-                        return 0;
-                    }
-                    return prev - 1;
-                });
-            }, 1000);
-            timerRef.current = id;
-            setTimerId(id);
+            runTimer(Math.max(0, (round.msLeft - (Date.now() - receivedAt)) / 1000),
+                setCountdown, finishChallenge);
         } else {
             setStatus('FINISHED');
         }
-    };
+    }
 
-    const skipChallenge = () => {
-        superStopAllAudio(); // Stop audio on skip
-        setPendingRandomData(null); // Discard randoms
-        startNextGameCycle();
-    };
-
-    // 5. Finished
-    const finishChallenge = () => {
-        if (timerRef.current) clearInterval(timerRef.current);
-        if (sfxRef.current) sfxRef.current.pause();
-        speak("¡Tiempo Terminado!", 'default');
+    function finishChallenge() {
+        invalidateCycle();
+        stopAllAudio();
+        if (!tv.soundOnTv.current && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+            const voice = new SpeechSynthesisUtterance('¡Tiempo terminado!');
+            voice.lang = 'es-ES';
+            window.speechSynthesis.speak(voice);
+        }
         setStatus('FINISHED');
-    };
+        board.refresh();
+    }
 
-    const stopAndReset = () => {
-        superStopAllAudio();
-        if (timerRef.current) clearInterval(timerRef.current);
+    async function finishEarly() {
+        const current = cycle.current;
+        if (await board.finish(roundId) && cycle.current === current) finishChallenge();
+    }
+
+    function stopAndReset() {
+        cycle.current++;
+        stopAllAudio();
         setStatus('IDLE');
         setCurrentData(null);
-    };
-
+        setFlowError('');
+    }
     const handleManualUserClick = (u) => {
         setSelectedManualUser(u);
         fetchManualChallenges(u._id);
@@ -718,19 +379,7 @@ const GameMode = () => {
                     flexWrap: 'wrap',
                     gap: '10px'
                 }}>
-                    <div style={{ display: 'flex', gap: '5px' }}>
-                        {(status === 'ANNOUNCING' || status === 'READY_TO_PLAY') && (
-                            <>
-                                <button className="btn-secondary" onClick={repeatInstructions} title="Repetir" disabled={isPlayingAudio} style={{ opacity: isPlayingAudio ? 0.5 : 1, padding: '8px' }}>
-                                    <FaRedo />
-                                </button>
-                                <button className="btn-secondary" onClick={pauseInstructions} title="Pausar" style={{ padding: '8px' }}><FaPause /></button>
-                                <button className="btn-secondary" onClick={resumeInstructions} title="Continuar" style={{ padding: '8px' }}><FaPlay /></button>
-                                <button className="btn-danger" onClick={superStopAllAudio} title="Parar Audio" style={{ padding: '8px' }}><FaStop /></button>
-                            </>
-                        )}
-                    </div>
-
+                    <div>{status === 'ANNOUNCING' && 'Presentando la prueba'}</div>
                     <div style={{ display: 'flex', gap: '10px' }}>
                         {status !== 'IDLE' && (
                             <button className="btn-secondary" onClick={stopAndReset} style={{ fontSize: '0.9rem', borderColor: 'rgba(255,255,255,0.3)', color: 'rgba(255,255,255,0.8)' }}>
@@ -739,10 +388,7 @@ const GameMode = () => {
                         )}
                         <button className="btn-danger" onClick={async () => {
                             stopAndReset();
-                            if (isFamilyAdmin) {
-                                await screenQueue.current.catch(() => {});
-                                await axios.put('/api/game/screen', { status: 'IDLE', activeChallenges: [], generatedNumbers: [] }).catch(() => {});
-                            }
+                            if (tv.linked) await axios.put('/api/game/screen', { status: 'IDLE' }, { timeout: 3500 }).catch(() => {});
                             navigate('/dashboard');
                         }} style={{ fontSize: '0.9rem', background: 'rgba(220, 38, 38, 0.6)' }}>
                             SALIR
@@ -750,13 +396,10 @@ const GameMode = () => {
                     </div>
                 </div>
 
-                {activeChallenges.length > 0 && (
-                    <div style={{ padding: '12px', textAlign: 'left', background: 'rgba(236,72,153,0.12)' }}>
-                        <strong>Retos activos</strong>
-                        {activeChallenges.map(item => <div key={item.id}>{item.title} — {item.remaining === null ? 'hasta el final de la cena' : item.remaining === 1 ? 'hasta la próxima prueba' : `durante ${item.remaining} pruebas más`}</div>)}
-                    </div>
-                )}
+                {flowError && <p role="alert" style={{ color: '#fbbf24', marginTop: 16 }}>{flowError}</p>}
 
+                {isFamilyAdmin && <TvControl tv={tv} failed={failed} />}
+                {feedback === 'blocked' && <p role="alert">La TV ha tenido un problema de reproducción. Activa el sonido con el mando, repite la explicación o elige Móvil.</p>}
                 <div style={{ flex: 1, padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
 
 
@@ -773,21 +416,11 @@ const GameMode = () => {
                             <br />
                             <h1 style={{ marginBottom: '30px' }}>Vamos a Jugar</h1>
 
-                            {isFamilyAdmin && <div style={{ marginBottom: '20px' }}>
-                                <button className="btn-secondary" onClick={createScreenLink}>Conectar pantalla de TV</button>
-                                {screenError && <p>{screenError}</p>}
-                                {screenUrl && <div style={{ marginTop: '15px' }}>
-                                    <p>Abre este enlace en la TV. Caduca en 12 horas.</p>
-                                    <div style={{ background: 'white', display: 'inline-block', padding: '10px', margin: '10px' }}><QRCodeSVG value={screenUrl} size={160} /></div>
-                                    <p style={{ overflowWrap: 'anywhere', fontSize: '0.8rem' }}>{screenUrl}</p>
-                                    <button className="btn-secondary" onClick={() => navigator.clipboard?.writeText(screenUrl)}>Copiar enlace</button>
-                                </div>}
-                            </div>}
 
                             {isFamilyAdmin && (
                                 <div style={{ marginBottom: '20px', display: 'flex', justifyContent: 'center', gap: '10px' }}>
-                                    <button className={`btn-secondary ${!isManualMode ? 'active' : ''}`} onClick={() => setIsManualMode(false)} style={{ background: !isManualMode ? 'var(--secondary)' : 'transparent', color: 'white' }}>AUTOMÁTICO</button>
-                                    <button className={`btn-secondary ${isManualMode ? 'active' : ''}`} onClick={() => setIsManualMode(true)} style={{ background: isManualMode ? 'var(--secondary)' : 'transparent', color: 'white' }}>MANUAL</button>
+                                    <button className="btn-secondary" aria-pressed={!settings.manualMode} onClick={() => settings.change({ manualMode: false })} style={{ background: !settings.manualMode ? 'var(--secondary)' : 'transparent' }}>AUTOMÁTICO</button>
+                                    <button className="btn-secondary" aria-pressed={settings.manualMode} onClick={() => settings.change({ manualMode: true })} style={{ background: settings.manualMode ? 'var(--secondary)' : 'transparent' }}>MANUAL</button>
                                 </div>
                             )}
 
@@ -795,48 +428,20 @@ const GameMode = () => {
                                 <div style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
                                     <label style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Intervalo de Tiempo (seg)</label>
                                     <div style={{ display: 'flex', gap: '20px', justifyContent: 'center' }}>
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                                            <small>Mín</small>
-                                            <input
-                                                className="glass-input"
-                                                type="number"
-                                                value={minTime}
-                                                onChange={(e) => setMinTime(parseInt(e.target.value) || 0)}
-                                                onBlur={(e) => {
-                                                    const globalMin = game?.config?.minTime || 60;
-                                                    let val = parseInt(e.target.value);
-                                                    if (isNaN(val) || val < globalMin) val = globalMin;
-                                                    if (val > maxTime) val = maxTime;
-                                                    setMinTime(val);
-                                                    localStorage.setItem('gameSessionMinTime', val);
-                                                }}
-                                                style={{ textAlign: 'center', width: '80px', fontSize: '1.2rem' }}
-                                            />
-                                        </div>
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                                            <small>Máx</small>
-                                            <input
-                                                className="glass-input"
-                                                type="number"
-                                                value={maxTime}
-                                                onChange={(e) => setMaxTime(parseInt(e.target.value) || 0)}
-                                                onBlur={(e) => {
-                                                    const globalMax = game?.config?.maxTime || 300;
-                                                    let val = parseInt(e.target.value);
-                                                    if (isNaN(val) || val > globalMax) val = globalMax;
-                                                    if (val < minTime) val = minTime;
-                                                    setMaxTime(val);
-                                                    localStorage.setItem('gameSessionMaxTime', val);
-                                                }}
-                                                style={{ textAlign: 'center', width: '80px', fontSize: '1.2rem' }}
-                                            />
-                                        </div>
+                                        {['minTime', 'maxTime'].map(key => (
+                                            <label key={key} style={{ display: 'grid', gap: 5 }}>
+                                                {key === 'minTime' ? 'Mín' : 'Máx'}
+                                                <input className="glass-input" type="number" min="1" step="1"
+                                                    value={settings[key]} onChange={event => settings.change({ [key]: event.target.value })}
+                                                    style={{ textAlign: 'center', width: '100px', fontSize: '1.2rem' }} />
+                                            </label>
+                                        ))}
                                     </div>
-                                    <small style={{ color: 'gray', fontSize: '0.7rem' }}>Límites Globales: {game?.config?.minTime || 60}s - {game?.config?.maxTime || 300}s</small>
+                                    <small role="status" style={{ color: settings.ok ? '#a5f3fc' : '#fbbf24' }}>{settings.message || 'Se guarda automáticamente para esta familia.'}</small>
                                 </div>
                             )}
 
-                            <button className="btn-primary btn-xl" onClick={startNextGameCycle}>
+                            <button className="btn-primary btn-xl" disabled={!settings.ok} onClick={startNextGameCycle}>
                                 <FaPlay /> CONTINUAR
                             </button>
                         </div>
@@ -855,7 +460,7 @@ const GameMode = () => {
                         <div className="animate-fade-in" style={{ textAlign: 'left', maxHeight: '70vh', overflowY: 'auto' }}>
                             <h2 style={{ textAlign: 'center', marginBottom: '20px' }}>Selección Manual</h2>
                             <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', justifyContent: 'center' }}>
-                                <div style={{ flex: 1, minWidth: '300px' }}>
+                                <div style={{ flex: 1, minWidth: 'min(300px, 100%)' }}>
                                     <h4 style={{ borderBottom: '1px solid gray' }}>Usuarios</h4>
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                                         {manualUsers.map(u => (
@@ -871,7 +476,7 @@ const GameMode = () => {
                                     </div>
                                 </div>
                                 {selectedManualUser && (
-                                    <div style={{ flex: 1, minWidth: '300px' }}>
+                                    <div style={{ flex: 1, minWidth: 'min(300px, 100%)' }}>
                                         <h4 style={{ borderBottom: '1px solid gray' }}>Pruebas de {selectedManualUser.username}</h4>
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                                             {manualChallenges.map(c => (
@@ -922,7 +527,19 @@ const GameMode = () => {
 
                             <h5 style={{ color: 'var(--text-muted)', fontSize: '0.8rem', padding: '0 10px' }}>Jugador que Propone:</h5>
                             <h2 style={{ color: 'var(--secondary)', marginBottom: '10px', fontSize: '1.2rem', padding: '0 10px' }}>{currentData?.victim?.username}</h2>
-
+                            {tv.remote || (status === 'READY_TO_PLAY' && !localReading) ? <section style={{ marginBlock: 12 }}>
+                                <p>{status === 'READY_TO_PLAY' ? 'Explicación terminada' : paused ? 'TV en pausa' : 'Explicación en la TV'}</p>
+                                <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 10 }}>
+                                    {(status === 'READY_TO_PLAY' || feedback === 'blocked') && <button className="btn-secondary" onClick={() => {
+                                        setPaused(false); setReplay(n => n + 1); setStatus('ANNOUNCING');
+                                    }}>Repetir</button>}
+                                    {status !== 'READY_TO_PLAY' && <>
+                                        <button className="btn-secondary" onClick={() => setPaused(!paused)}>{paused ? 'Continuar' : 'Pausar'}</button>
+                                        <button className="btn-danger" onClick={() => { setPaused(false); setStatus('READY_TO_PLAY'); }}>Parar</button>
+                                    </>}
+                                </div>
+                            </section> : <ChallengeNarration key={roundId} challenge={currentData.challenge} proposer={currentData.victim.username}
+                                numbers={generatedNumbers.join(', ')} delay={2000} setStatus={setStatus} onDescription={setDescription} />}
                             <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
 
                                 {/* TABS HEADER */}
@@ -978,8 +595,6 @@ const GameMode = () => {
                                     <div className="animate-fade-in" style={{ padding: '0 5px' }}>
                                         <h1 style={{ marginBottom: '10px', fontSize: 'clamp(1.5rem, 5vw, 2.5rem)', textAlign: 'center', color: '#fbbf24', wordWrap: 'break-word' }}>{currentData?.challenge?.title}</h1>
                                         {(!currentData?.challenge?.explanation?.type || currentData.challenge.explanation.type === 'text') && <p style={{ fontSize: 'clamp(1rem, 3vw, 1.4rem)', marginBottom: '20px', lineHeight: '1.5', whiteSpace: 'pre-wrap', textAlign: 'left', wordWrap: 'break-word' }}>{currentData?.challenge?.text}</p>}
-                                        {currentData?.challenge?.explanation?.type === 'audio' && currentData.challenge.explanation.url && <audio key={currentData.challenge.explanation.url} controls autoPlay src={currentData.challenge.explanation.url} style={{ width: '100%' }} />}
-                                        {currentData?.challenge?.explanation?.type === 'video' && currentData.challenge.explanation.url && <video key={currentData.challenge.explanation.url} controls autoPlay playsInline src={currentData.challenge.explanation.url} style={{ width: '100%', maxHeight: '55vh' }} />}
 
                                         {/* Audio Player (Always Visible) */}
                                         {currentData?.challenge?.multimedia?.audio && (
@@ -987,7 +602,7 @@ const GameMode = () => {
                                                 <div style={{ background: 'var(--primary)', padding: '8px', borderRadius: '50%' }}><FaMusic /></div>
                                                 <div style={{ flex: 1 }}>
                                                     <p style={{ fontSize: '0.8rem', marginBottom: '3px', opacity: 0.8 }}>Audio de la prueba</p>
-                                                    <audio controls src={currentData.challenge.multimedia.audio.url} style={{ width: '100%' }} />
+                                                    {tv.remote ? <p>El audio se reproducirá en la TV al jugar.</p> : <audio controls src={currentData.challenge.multimedia.audio.url} style={{ width: '100%' }} />}
                                                 </div>
                                             </div>
                                         )}
@@ -1008,7 +623,7 @@ const GameMode = () => {
                                                         <label style={{ fontSize: '0.9rem' }}>Participantes:</label>
                                                         <input type="number" className="glass-input" value={numWinners} onChange={(e) => setNumWinners(parseInt(e.target.value))} style={{ width: '60px', textAlign: 'center', padding: '5px', fontSize: '1rem' }} disabled={!isFamilyAdmin} />
                                                     </div>
-                                                    {isFamilyAdmin && <button className="btn-secondary" onClick={generateRandomNumbers} style={{ fontSize: '0.8rem', padding: '5px 10px' }}>RE-GENERAR</button>}
+                                                    {isFamilyAdmin && <button className="btn-secondary" onClick={() => generateRandomNumbers()} style={{ fontSize: '0.8rem', padding: '5px 10px' }}>REGENERAR</button>}
                                                 </div>
                                                 {generatedNumbers.length > 0 && (
                                                     <div style={{ fontSize: 'clamp(2rem, 6vw, 2.5rem)', fontWeight: 'bold', color: '#fbbf24', display: 'flex', flexWrap: 'wrap', gap: '10px', justifyContent: 'center' }}>
@@ -1047,8 +662,7 @@ const GameMode = () => {
                                             <div style={{ width: '100%', maxWidth: '800px', marginTop: '10px' }}>
                                                 <h4 style={{ marginBottom: '5px', textAlign: 'center', opacity: 0.8, fontSize: '1rem' }}><FaVideo /> Video Adjunto</h4>
 
-                                                {currentData.challenge.multimedia.video.isYoutube ? (
-                                                    // Try Embed first, fallback to Link
+                                                {tv.remote ? <p>Vídeo en la TV</p> : currentData.challenge.multimedia.video.isYoutube ? (
                                                     getYoutubeId(currentData.challenge.multimedia.video.url) ? (
                                                         <div style={{ position: 'relative', paddingBottom: '56.25%', height: 0, overflow: 'hidden', borderRadius: '15px', boxShadow: '0 10px 25px rgba(0,0,0,0.5)' }}>
                                                             <iframe
@@ -1082,17 +696,17 @@ const GameMode = () => {
                                 )}
                             </div>
 
-                            <div style={{ marginTop: '20px', display: 'flex', gap: '15px', justifyContent: 'center', paddingBottom: '20px' }}>
+                            <div style={{ marginTop: '20px', display: 'flex', flexWrap: 'wrap', gap: '15px', justifyContent: 'center', paddingBottom: '20px' }}>
                                 <button
                                     className="btn-secondary"
-                                    onClick={startNextGameCycle}
+                                    disabled={board.saving} onClick={startNextGameCycle}
                                     style={{ flex: 1, padding: '15px', fontSize: '1rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px', maxWidth: '100px', opacity: 0.8 }}
                                 >
                                     <FaRedo size={20} /> <span style={{ fontSize: '0.8rem' }}>SALTAR</span>
                                 </button>
                                 <button
                                     className="btn-primary"
-                                    onClick={startChallenge}
+                                    disabled={board.saving} onClick={startChallenge}
                                     style={{ flex: 3, padding: '15px 30px', fontSize: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '15px', boxShadow: '0 0 20px rgba(251, 191, 36, 0.4)' }}
                                 >
                                     <FaPlay /> JUGAR AHORA
@@ -1111,7 +725,7 @@ const GameMode = () => {
                             <div style={{ marginTop: '20px' }}>
                                 <FaClock className="animate-spin-slow" style={{ fontSize: '3rem', opacity: 0.5 }} />
                             </div>
-                            <button className="btn-secondary" onClick={finishChallenge} style={{ marginTop: '30px' }}>
+                            <button className="btn-secondary" disabled={board.saving} onClick={finishEarly} style={{ marginTop: '30px' }}>
                                 <FaStop /> Terminar Ahora
                             </button>
                         </div>
@@ -1119,20 +733,10 @@ const GameMode = () => {
 
                     {status === 'FINISHED' && (
                         <div className="animate-fade-in">
-                            <h1 style={{ fontSize: 'clamp(2rem, 6vw, 4rem)', color: '#fbbf24', marginBottom: '30px' }}>{currentData?.challenge?.durationType === 'fixed' && currentData?.challenge?.timeLimit > 0 ? '¡PRUEBA FINALIZADA!' : '¡PRUEBA EN MARCHA!'}</h1>
-                            {isFamilyAdmin && currentData?.challenge && <div style={{ marginBottom: '24px' }}>
-                                <h2>¿Quién ha perdido?</h2>
-                                <p>Puedes elegir a varias personas o a ninguna.</p>
-                                {currentData.challenge.punishment && <p>Prenda: {currentData.challenge.punishment}</p>}
-                                {!resultSaved && <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '8px', margin: '15px 0' }}>
-                                    {manualUsers.map(person => <label key={person._id} style={{ padding: '8px', background: 'rgba(255,255,255,0.08)', borderRadius: '8px' }}>
-                                        <input type="checkbox" checked={loserIds.includes(person._id)} onChange={event => setLoserIds(previous => event.target.checked ? [...previous, person._id] : previous.filter(id => id !== person._id))} /> {person.username}
-                                    </label>)}
-                                </div>}
-                                {resultSaved ? <p>Resultado guardado.</p> : <button className="btn-secondary" onClick={saveResult} disabled={!roundId || savingResult}>{savingResult ? 'Guardando...' : 'Guardar resultado'}</button>}
-                                {resultError && <p role="alert">{resultError}</p>}
-                            </div>}
-                            {scores.length > 0 && <div style={{ marginBottom: '20px' }}><h3>Marcador de prendas</h3>{scores.map(score => <p key={score.userId}>{score.username}: {score.losses}</p>)}</div>}
+                            <h1 style={{ fontSize: 'clamp(2rem, 6vw, 4rem)', color: '#fbbf24', marginBottom: 15 }}>
+                                {activeChallenges.some(r => r.roundId === roundId) ? '¡PRUEBA EN MARCHA!' : '¡PRUEBA FINALIZADA!'}
+                            </h1>
+                            <p style={{ marginBottom: 20 }}>{currentData?.challenge?.title}</p>
                             <div style={{ display: 'flex', gap: '20px', justifyContent: 'center' }}>
                                 <button className="btn-primary btn-xl" onClick={startNextGameCycle}>
                                     <FaForward /> SIGUIENTE RETO
@@ -1142,6 +746,8 @@ const GameMode = () => {
                     )}
 
                 </div>
+                <RoundBoard board={board} users={manualUsers} admin={isFamilyAdmin}
+                    playingId={status === 'PLAYING_CHALLENGE' ? roundId : null} />
             </div>
         </div >
     );
