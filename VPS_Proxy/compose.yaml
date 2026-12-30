@@ -1,0 +1,19 @@
+name: vps-proxy
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./config:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+    external: true
+    name: vps_proxy_caddy_data
+  caddy_config:
+    external: true
+    name: vps_proxy_caddy_config

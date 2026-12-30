@@ -1,0 +1,10 @@
+[Unit]
+Description=Retirar el reenviador de Hostinger tras el TTL de DNS
+
+[Timer]
+OnCalendar=@CALENDARIO_UTC@
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

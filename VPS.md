@@ -1,5 +1,7 @@
 # Despliegue en una VPS compartida
 
+Para el proxy HTTPS compartido de IONOS y el traslado de partidas desde Hostinger, consulta [VPS_Proxy](VPS_Proxy/README.md) y el [procedimiento de migración](VPS_Proxy/MIGRACION.md).
+
 Esta configuración deja libre los puertos públicos 80 y 443. La aplicación escucha únicamente en `127.0.0.1:8086`; un proxy HTTPS existente debe dirigir el subdominio a ese puerto. Cambia `NOCHEVIEJA_PORT` en `.env` si ya está ocupado.
 
 1. Copia `.env.example` a `.env` y establece valores únicos y seguros para `JWT_SECRET`, `ADMIN_USER` y `ADMIN_PASS`. No publiques ese archivo.

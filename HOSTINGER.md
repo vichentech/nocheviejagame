@@ -1,5 +1,7 @@
 # NocheViejaGame en un VPS Ubuntu de Hostinger
 
+Para trasladar esta instalación a `194.164.171.29` conservando los datos, sigue el [procedimiento de migración a IONOS](VPS_Proxy/MIGRACION.md). El proxy compartido de destino se configura en [VPS_Proxy](VPS_Proxy/README.md).
+
 ## Instalación realizada el 29 de diciembre de 2026
 
 El juego ya está instalado en `srv2315898` (`191.45.20.183`) en
