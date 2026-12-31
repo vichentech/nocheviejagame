@@ -74,7 +74,11 @@ const GameMode = () => {
             title: challenge.title, text: challenge.text, playerConfig: challenge.playerConfig,
             participants: challenge.participants, timeLimit: challenge.timeLimit, durationType: challenge.durationType,
             durationLimit: challenge.durationLimit, objects: challenge.objects, rules: challenge.rules,
-            voiceConfig: challenge.voiceConfig, explanation: challenge.explanation, punishment: challenge.punishment
+            voiceConfig: challenge.voiceConfig, explanation: challenge.explanation, punishment: challenge.punishment,
+            manualAudio: challenge.multimedia?.audio?.url,
+            manualEffect: challenge.soundId?.filename ? '/uploads/' + encodeURIComponent(challenge.soundId.filename) : undefined,
+            manualVideo: challenge.multimedia?.video?.isYoutube ? undefined : challenge.multimedia?.video?.url,
+            manualYoutube: challenge.multimedia?.video?.isYoutube ? getYoutubeId(challenge.multimedia.video.url) : undefined
         } : undefined,
         media: presenting && challengeTab === 'media' ? {
             image: challenge.multimedia?.image?.url,

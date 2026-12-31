@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FaExpand, FaVolumeUp, FaTrophy, FaTv } from 'react-icons/fa';
 import ChallengeNarration, { details } from '../components/ChallengeNarration';
+import TvManualReplay from '../components/TvManualReplay';
 import useTvScreen from '../useTvScreen';
 import { tickSound } from '../timerSound';
+import { safeUpload as upload } from '../tvReplay';
 import './TvScreen.css';
-
-function upload(url) {
-    return typeof url === 'string' && /^\/uploads\/[^/\\?#]+$/.test(url) ? url : '';
-}
 
 function Narration({ state, feedback }) {
     // Polls give us new objects. Keep the same script and media player for a whole reading.
@@ -50,7 +48,7 @@ function Soundtrack({ src, hymn, playId, feedback }) {
     </>;
 }
 
-function Presentation({ state, seconds, feedback }) {
+function Presentation({ state, seconds, feedback, manual, onManual }) {
     const { status, challenge, proposer, generatedNumbers, tvSound, media } = state;
     if (!status || status === 'IDLE') return <h1>¡Preparados para jugar!</h1>;
     if (status === 'MANUAL_SELECTION') return <h1>Eligiendo el próximo reto…</h1>;
@@ -68,9 +66,9 @@ function Presentation({ state, seconds, feedback }) {
         {status === 'ACTIVE' && <h2>¡Prueba en marcha!</h2>}
         {status === 'FINISHED' && <h2>¡Prueba finalizada!</h2>}
         {!!generatedNumbers?.length && <h2>Juegan los números {generatedNumbers.join(' · ')}</h2>}
-        {reading && tvSound && <Narration key={state.playId} state={state} feedback={feedback} />}
-        {reading && !tvSound && state.description && video && <video src={video} muted autoPlay playsInline />}
-        {media && <>
+        {reading && tvSound && !manual && <Narration key={state.playId} state={state} feedback={feedback} />}
+        {reading && !tvSound && !manual && state.description && video && <video src={video} muted autoPlay playsInline />}
+        {media && !manual && <>
             {upload(media.image) && <img src={media.image} alt="Imagen de la prueba" />}
             {upload(media.video) && <video src={media.video} muted={!tvSound} autoPlay controls playsInline />}
             {/^[\w-]{11}$/.test(media.youtube || '') && <iframe title="Vídeo de la prueba"
@@ -80,6 +78,7 @@ function Presentation({ state, seconds, feedback }) {
         {state.text && <p className="tv-description">{state.text}</p>}
         {status !== 'FINISHED' && <p className="tv-details">{extra}</p>}
         {state.punishment && <p className="tv-penalty">Prenda · {state.punishment}</p>}
+        <TvManualReplay key={state.playId} state={state} onStart={onManual} feedback={feedback} />
     </>;
 }
 
@@ -113,8 +112,10 @@ export default function TvScreen() {
     const [clock, setClock] = useState(Date.now);
     const [notice, setNotice] = useState('');
     const [enabled, setEnabled] = useState(false);
+    const [manualId, setManualId] = useState(null);
     const context = useRef(null);
     const previous = useRef('');
+    const article = useRef(null);
     const state = screen?.state || {};
     const { status, tvSound } = state;
     const now = Math.max(clock + (screen?.offset || 0), screen?.now || 0);
@@ -169,6 +170,13 @@ export default function TvScreen() {
         }
     }
     const audio = upload(state.music || state.effect);
+    const manual = !!state.playId && manualId === state.playId;
+    function startManual() {
+        article.current?.querySelectorAll('audio, video').forEach(player => player.pause());
+        // Unmounting Narration cancels its own speech without sending a spurious
+        // end/error acknowledgement to the host.
+        setManualId(state.playId);
+    }
     return <main className="tv-view">
         <header>
             <strong><FaTv /> {screen?.name || 'Nochevieja en familia'}</strong>
@@ -186,10 +194,10 @@ export default function TvScreen() {
             <p>En el móvil del administrador, abre <b>Jugar → Conectar pantalla de TV</b>.</p>
             <p>El código se renueva en {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}</p>
         </div> : <div className="tv-layout">
-            <article>
-                {tvSound && audio && (!['VICTIM_MUSIC', 'PLAYING_CHALLENGE'].includes(status) || seconds > 0) &&
+            <article ref={article}>
+                {!manual && tvSound && audio && (!['VICTIM_MUSIC', 'PLAYING_CHALLENGE'].includes(status) || seconds > 0) &&
                     <Soundtrack key={state.playId} src={audio} hymn={!!state.music} playId={state.playId} feedback={feedback} />}
-                <Presentation state={state} seconds={seconds} feedback={feedback} />
+                <Presentation state={state} seconds={seconds} feedback={feedback} manual={manual} onManual={startManual} />
             </article>
             <Board state={state} now={now} />
         </div>}

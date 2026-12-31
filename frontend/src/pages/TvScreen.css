@@ -93,6 +93,10 @@
     border: 0;
 }
 .tv-view iframe { width: 100%; aspect-ratio: 16 / 9; }
+.tv-manual-replay { margin-top: 1em; }
+.tv-manual-buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: .5em; }
+.tv-manual-replay audio, .tv-manual-replay video, .tv-manual-replay iframe { margin: .6em auto; }
+.tv-manual-replay p { font-size: .75em; }
 @media (max-aspect-ratio: 1/1) {
     .tv-layout { grid-template-columns: 1fr; }
     .tv-view header, .tv-view header div { justify-content: center; }
