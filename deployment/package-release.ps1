@@ -29,6 +29,7 @@ $files = @()
 foreach ($entry in $entries) {
     if ($entry -notmatch '^(100644|100755) blob [0-9a-f]{40}\t(.+)$') { throw 'El paquete contiene una ruta no regular o no válida.' }
     $file = $Matches[2]
+    if ($file -notmatch '^[A-Za-z0-9._/-]+$') { throw "Ruta no compatible con el despliegue: $file" }
     if ($file -match '(^|/)(\.env[^/]*|uploads|node_modules|dist|\.git|certs|mongo_data)(/|$)' -or
         $file -match '(?i)(backup|respaldo|\.pem$|\.key$|\.archive$|\.tar(\.gz)?$)') {
         throw "Ruta privada o de datos excluida del paquete: $file"
@@ -45,8 +46,31 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 $archive = Join-Path $tmp 'paquete.tar'
 $marker = Join-Path $tmp 'REVISION.txt'
 try {
-    & git -C $repo archive --format=tar "--output=$archive" $commit -- @files
+    # Git for Windows can otherwise expand LF to CRLF inside `git archive`.
+    & git -C $repo -c core.autocrlf=false archive --format=tar "--output=$archive" $commit -- @files
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear el archivo desde Git.' }
+    # Validate actual tar bytes, not the worktree or PowerShell text output.
+    $tarProgram = (Get-Command tar -CommandType Application).Source
+    foreach ($shellFile in @($files | Where-Object { $_ -match '\.sh$' })) {
+        $process = [Diagnostics.Process]::new()
+        $process.StartInfo.FileName = $tarProgram
+        $process.StartInfo.Arguments = '-xOf "{0}" "{1}"' -f $archive, $shellFile
+        $process.StartInfo.UseShellExecute = $false
+        $process.StartInfo.RedirectStandardOutput = $true
+        $process.StartInfo.RedirectStandardError = $true
+        $bytes = [IO.MemoryStream]::new()
+        try {
+            if (-not $process.Start()) { throw "No se pudo comprobar $shellFile en el tar." }
+            $process.StandardOutput.BaseStream.CopyTo($bytes)
+            $tarError = $process.StandardError.ReadToEnd()
+            $process.WaitForExit()
+            if ($process.ExitCode -ne 0) { throw "No se pudo leer $shellFile en el tar: $tarError" }
+            if ($bytes.ToArray() -contains [byte]13) { throw "El script $shellFile contiene retornos CR; el paquete no es válido para Linux." }
+        } finally {
+            $bytes.Dispose()
+            $process.Dispose()
+        }
+    }
     [IO.File]::WriteAllText($marker, "$commit`n", [Text.UTF8Encoding]::new($false))
     & tar -rf $archive -C $tmp REVISION.txt
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo añadir la revisión al paquete.' }
