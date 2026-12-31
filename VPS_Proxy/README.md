@@ -1,15 +1,17 @@
-# Proxy compartido de la VPS de IONOS
+# Proxy HTTPS compartido
 
-Caddy sirve HTTPS para las aplicaciones de `194.164.171.29`. Cada dominio tiene su propio archivo en `config/sites/`. NocheViejaGame usa `nocheviejagame.vichentech.es` y su gateway sigue escuchando en `127.0.0.1:8086` con el Compose de la aplicación. La red del host Linux permite que Caddy alcance ese puerto. [Red del host de Docker](https://docs.docker.com/engine/network/drivers/host/).
+Caddy puede servir HTTPS para varias aplicaciones en cualquier proveedor de VPS. La instalación comprobada actualmente está en IONOS y usa `nocheviejagame.vichentech.es`; su gateway escucha en `127.0.0.1:8086`. La configuración de este directorio usa la red del host Linux para que Caddy pueda alcanzar ese puerto. Cada dominio tiene su propio archivo en `config/sites/`. [Red del host de Docker](https://docs.docker.com/engine/network/drivers/host/).
 
-Si el juego está activo en Hostinger, sigue el [procedimiento de migración](MIGRACION.md) para conservar partidas, cuentas, archivos y sesiones. El procedimiento indica cuándo arrancar Caddy y cambiar el DNS.
+Para trasladar el juego a otra VPS en el futuro, consulta el [procedimiento de migración](MIGRACION.md). Hostinger es solo un ejemplo de proveedor; una actualización de la instalación existente no requiere migrar datos.
 
-El [estado de la migración](ESTADO_MIGRACION.md) recoge las comprobaciones realizadas y el paso pendiente para habilitar el acceso de IONOS con [acceso-ionos.sh](acceso-ionos.sh).
+El [estado del despliegue](ESTADO_MIGRACION.md) recoge las comprobaciones realizadas de la instalación actual. Antes de cambiar el proxy compartido, identifica todos los sitios que dependen de él.
 
-## Arranque en Linux
+## Arranque en una nueva instalación Linux
 
-1. En IONOS, instala esta carpeta en `/vichentech/VPS_Proxy` con `vichentech` como propietario. Comprueba con `ss -lntup` que TCP 80, 443 y 2019 están libres. Si la VPS ya tiene un proxy público, identifica sus sitios antes de activar este proyecto. Permite TCP 80 y 443 en el cortafuegos de IONOS y en el del sistema, conservando el acceso SSH. Puedes permitir UDP 443 para HTTP/3. La administración de Caddy escucha en `127.0.0.1:2019`. Mantén los puertos de aplicación en loopback.
-2. Desde `/vichentech/VPS_Proxy`, crea los dos volúmenes externos, valida e inicia el proxy como `vichentech`. Los nombres fijos permiten conservar los certificados y el estado de Caddy cuando se recrea el contenedor. [Volúmenes externos de Compose](https://docs.docker.com/reference/compose-file/volumes/).
+Estos pasos son para un proxy nuevo; la instalación actual ya tiene Caddy activo. En una VPS compartida, inspecciona el proxy existente y conserva sus sitios; no arranques otro proxy que compita por los mismos puertos.
+
+1. En el servidor elegido, instala esta carpeta en un directorio apropiado y asigna los permisos a la cuenta administradora. Comprueba con `ss -lntup` que TCP 80, 443 y 2019 están libres antes de crear un proxy nuevo. Permite TCP 80 y 443 en los cortafuegos que correspondan, conservando el acceso SSH. Puedes permitir UDP 443 para HTTP/3. La administración de Caddy escucha en `127.0.0.1:2019`. Mantén los puertos de aplicación en loopback.
+2. Desde el directorio que contiene `compose.yaml`, crea los dos volúmenes externos, valida e inicia el proxy. Los nombres fijos permiten conservar los certificados y el estado de Caddy cuando se recrea el contenedor. Antes de usar nombres ya existentes, identifica su contenido y verifica que pertenezcan al proxy adecuado. [Volúmenes externos de Compose](https://docs.docker.com/reference/compose-file/volumes/).
 
    ```bash
    docker volume create vps_proxy_caddy_data
@@ -34,7 +36,7 @@ Copia `sitio.caddy.example` a `config/sites/tu-app.caddy`. Cambia el dominio y a
 
 Configura en la aplicación o en su gateway el límite de subida que necesite. El gateway de NocheViejaGame tiene un límite de cuerpo de 50 MiB y la aplicación aplica sus propios límites a cada tipo de archivo. El proxy compartido deja pasar el `Host` y añade `X-Forwarded-Proto` al reenviar a los gateways HTTP. [Proxy inverso de Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy).
 
-Desde `/vichentech/VPS_Proxy`, valida y recarga la configuración sin reiniciar Caddy. Conserva una copia del archivo anterior fuera del directorio de sitios hasta comprobar el cambio. [Recarga de Caddy](https://caddyserver.com/docs/command-line#caddy-reload).
+Desde el directorio del proyecto del proxy, valida y recarga la configuración sin reiniciar Caddy. Conserva una copia del archivo anterior fuera del directorio de sitios hasta comprobar el cambio. [Recarga de Caddy](https://caddyserver.com/docs/command-line#caddy-reload).
 
 ```bash
 docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
@@ -50,9 +52,8 @@ Guarda `compose.yaml`, `config/` y los dos volúmenes. El volumen `vps_proxy_cad
 (
   set -eu
   umask 077
-  cd /vichentech/VPS_Proxy
-  install -d -m 0700 /vichentech/backups
-  backup=$(mktemp -d /vichentech/backups/vps-proxy.XXXXXXXX)
+  # Ejecuta desde el directorio que contiene compose.yaml y config/.
+  backup=$(mktemp -d "${TMPDIR:-/tmp}/vps-proxy.XXXXXXXX")
   tar -czf "$backup/proxy.tgz" compose.yaml config
   for volume in vps_proxy_caddy_data vps_proxy_caddy_config; do
     docker volume inspect "$volume" >/dev/null
